@@ -45,7 +45,7 @@ enum Dialog {
     Message(String),
     Shortcuts,
     Unsaved(Pending),
-    AddClass { name: String, base: String, own_file: bool, add_import: bool, error: String },
+    AddClass { name: String, own_file: bool, add_import: bool, error: String },
     AddAttribute { class: String, name: String, ty: String, as_param: bool, error: String },
     AddMethod { class: String, name: String, params: String, ret: String, constructor: bool, error: String },
     ConfirmDeleteMethod { class: String, line: usize, name: String },
@@ -540,7 +540,7 @@ impl EduPythonApp {
         Ok(())
     }
 
-    fn add_class(&mut self, name: &str, base: &str, own_file: bool, add_import: bool) -> Result<(), String> {
+    fn add_class(&mut self, name: &str, own_file: bool, add_import: bool) -> Result<(), String> {
         if !codegen::is_valid_identifier(name) {
             return Err("The class name must be a valid Python name (letters, digits, _).".into());
         }
@@ -557,16 +557,7 @@ impl EduPythonApp {
         } else {
             self.active.min(p.files.len() - 1)
         };
-        let base = base.trim();
-        let (text, line) = codegen::add_class(&p.files[idx].text, name, Some(base).filter(|b| !b.is_empty()));
-        // Base class from another project file needs an import.
-        let mut text = text;
-        if let Some(bc) = self.classes.iter().find(|c| c.name == base) {
-            if bc.file != p.files[idx].name {
-                let module = bc.file.trim_end_matches(".py");
-                text = format!("from {module} import {base}\n\n\n{text}");
-            }
-        }
+        let (text, line) = codegen::add_class(&p.files[idx].text, name, None);
         let file_name = p.files[idx].name.clone();
         p.files[idx].text = text;
         let line = p.files[idx].text.lines().position(|l| l.starts_with(&format!("class {name}"))).map_or(line, |i| i + 1);
@@ -596,7 +587,6 @@ impl EduPythonApp {
             UmlAction::AddClass => {
                 self.dialog = Some(Dialog::AddClass {
                     name: String::new(),
-                    base: String::new(),
                     own_file: true,
                     add_import: true,
                     error: String::new(),
@@ -1604,29 +1594,18 @@ impl EduPythonApp {
                         }
                     });
                 }
-                Dialog::AddClass { name, base, own_file, add_import, error } => {
+                Dialog::AddClass { name, own_file, add_import, error } => {
                     ui.heading("New Class");
                     ui.label("Class name:");
                     let r = ui.add(egui::TextEdit::singleline(name).hint_text("e.g. Player").desired_width(f32::INFINITY));
                     r.request_focus();
-                    ui.label("Inherits from (optional):");
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(base).hint_text("e.g. Animal or pygame.sprite.Sprite").desired_width(260.0));
-                        egui::ComboBox::from_id_salt("base_pick").selected_text("pick").width(70.0).show_ui(ui, |ui| {
-                            ui.selectable_value(base, String::new(), "(none)");
-                            for c in &class_names {
-                                ui.selectable_value(base, c.clone(), c);
-                            }
-                            ui.selectable_value(base, "pygame.sprite.Sprite".to_string(), "pygame.sprite.Sprite");
-                        });
-                    });
                     ui.checkbox(own_file, format!("In its own file ({}.py)", if name.is_empty() { "name".into() } else { name.to_lowercase() }));
                     ui.add_enabled(*own_file, egui::Checkbox::new(add_import, "Add the import to the main file"));
                     show_error(ui, error);
                     let (ok, cancel) = ok_cancel(ui, "Add class", enter);
                     if ok {
-                        let (n, b, o, a) = (name.trim().to_string(), base.clone(), *own_file, *add_import);
-                        match self.add_class(&n, &b, o, a) {
+                        let (n, o, a) = (name.trim().to_string(), *own_file, *add_import);
+                        match self.add_class(&n, o, a) {
                             Ok(()) => keep = false,
                             Err(e) => *error = e,
                         }

@@ -41,8 +41,8 @@ UML class diagram. There is no web view, no Node.js, and nothing to install for 
 - **UML class diagram (left)**, built live from the code as you type:
   - boxes with three parts: class name / attributes `x: int` / methods `move(p:(int,int))`
   - types come from annotations or are guessed from values (`self.speed = (4, 3)` → `(int,int)`)
-  - class attributes are underlined; `extends Sprite` is shown for external base classes
-  - arrows for inheritance (between project classes) and associations (`self.balls: list[Ball]`)
+  - class attributes are underlined
+  - arrows for associations (`self.balls: list[Ball]`)
   - drag boxes, scroll/pinch to zoom, double-click to open the code, **Export SVG** for worksheets
 - **UML → code**: right-click in the diagram to add a **class** (optionally in its own file, with
   the import added to `main.py`), **attributes** (optionally as constructor parameters),
