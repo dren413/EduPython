@@ -105,6 +105,8 @@ pub struct PythonInfo {
     pub packages: Vec<(String, bool)>,
     /// Every installed library as (name, version), sorted by name.
     pub installed: Vec<(String, String)>,
+    /// Why the built-in Python could not be used (when another one was taken instead).
+    pub bundled_error: Option<String>,
 }
 
 impl PythonInfo {
@@ -180,19 +182,20 @@ fn parse_installed(text: &str) -> Vec<(String, String)> {
     v
 }
 
-fn bundled_candidates() -> Vec<PythonExec> {
-    let embedded: Vec<PythonExec> =
-        crate::runtime::embedded_python().map(|p| PythonExec::bundled(&p)).into_iter().collect();
-    if !embedded.is_empty() {
-        return embedded;
+/// The built-in Python, or why it could not be unpacked.
+fn bundled_candidates() -> Result<Vec<PythonExec>, String> {
+    match crate::runtime::embedded_python() {
+        Some(Ok(p)) => return Ok(vec![PythonExec::bundled(&p)]),
+        Some(Err(e)) => return Err(e),
+        None => {}
     }
-    let Ok(exe) = std::env::current_exe() else { return vec![] };
-    let Some(dir) = exe.parent() else { return vec![] };
+    let Ok(exe) = std::env::current_exe() else { return Ok(vec![]) };
+    let Some(dir) = exe.parent() else { return Ok(vec![]) };
     // A `python-runtime` folder next to the program also works (portable folder).
     let mut roots: Vec<PathBuf> = vec![dir.join("python-runtime")];
     // macOS .app bundle: Contents/MacOS/edupython → Contents/Resources
     roots.push(dir.join("../Resources/python-runtime"));
-    roots
+    Ok(roots
         .into_iter()
         .map(|r| {
             if cfg!(windows) {
@@ -203,7 +206,7 @@ fn bundled_candidates() -> Vec<PythonExec> {
         })
         .filter(|p| p.exists())
         .map(|p| PythonExec::bundled(&p))
-        .collect()
+        .collect())
 }
 
 fn system_candidates() -> Vec<PythonExec> {
@@ -250,13 +253,20 @@ pub fn detect(cfg: &SchoolConfig, custom: Option<&str>) -> PythonInfo {
         }
     }
     let search = cfg.python_paths.is_empty() || cfg.fallback_search;
+    let mut bundled_error = None;
     if found.is_none() && search {
-        for c in bundled_candidates() {
-            let c = c.with_extra_path(extra);
-            if let Some(v) = probe(&c) {
-                found = Some((c, Source::Bundled, v));
-                break;
+        match bundled_candidates() {
+            Ok(candidates) => {
+                for c in candidates {
+                    let c = c.with_extra_path(extra);
+                    if let Some(v) = probe(&c) {
+                        found = Some((c, Source::Bundled, v));
+                        break;
+                    }
+                    bundled_error = Some(format!("{} does not start (blocked by antivirus?)", c.display()));
+                }
             }
+            Err(e) => bundled_error = Some(e),
         }
     }
     if found.is_none() && search && cfg.allow_change {
@@ -280,7 +290,7 @@ pub fn detect(cfg: &SchoolConfig, custom: Option<&str>) -> PythonInfo {
         Some((exec, source, version)) => {
             let packages = check_packages(&exec, &cfg.packages);
             let installed = list_installed(&exec);
-            PythonInfo { exec, source, version, packages, installed }
+            PythonInfo { exec, source, version, packages, installed, bundled_error }
         }
         None => PythonInfo {
             exec: PythonExec::new(if cfg!(windows) { "python" } else { "python3" }),
@@ -288,6 +298,7 @@ pub fn detect(cfg: &SchoolConfig, custom: Option<&str>) -> PythonInfo {
             version: "—".into(),
             packages: cfg.packages.iter().map(|p| (p.clone(), false)).collect(),
             installed: Vec::new(),
+            bundled_error,
         },
     }
 }

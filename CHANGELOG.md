@@ -2,6 +2,13 @@
 
 Each section is the text of that GitHub release. Add the new section before tagging.
 
+## v2.0.9
+
+- While the built-in Python is unpacked (first start after installing or updating), the status shows "preparing Python…" instead of the misleading "looking for Python…".
+- If antivirus software briefly locks the new files, EduPython waits and tries again.
+- If the built-in Python cannot be used, EduPython says why instead of silently searching the computer for another Python.
+- Two EduPython windows started at the same time no longer disturb each other while unpacking.
+
 ## v2.0.8
 
 - numpy and matplotlib are built in.

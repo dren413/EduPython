@@ -63,6 +63,8 @@ pub struct EduPythonApp {
     active: usize,
     python: Option<PythonInfo>,
     python_rx: Option<Receiver<PythonInfo>>,
+    /// The built-in Python is being unpacked (first start after installing or updating).
+    preparing_python: bool,
     /// Booklet download in progress.
     booklet_rx: Option<Receiver<Result<PathBuf, String>>>,
     /// Why the last booklet download failed.
@@ -141,6 +143,7 @@ impl EduPythonApp {
             active: 0,
             python: None,
             python_rx,
+            preparing_python: crate::runtime::embedded_needs_unpack(),
             booklet_rx,
             booklet_error: None,
             runner: None,
@@ -366,13 +369,18 @@ impl EduPythonApp {
     fn redetect_python(&mut self, ctx: &Context) {
         let custom = if self.school.allow_change { self.settings.python_command.clone() } else { None };
         self.python = None;
+        self.preparing_python = crate::runtime::embedded_needs_unpack();
         self.python_rx = Some(python::detect_async(self.school.clone(), custom, ctx.clone()));
     }
 
     fn python_ready(&mut self) -> Option<PythonInfo> {
         match &self.python {
             None => {
-                self.info("Still looking for Python… try again in a moment.");
+                self.info(if self.preparing_python {
+                    "Still preparing Python… try again in a moment."
+                } else {
+                    "Still looking for Python… try again in a moment."
+                });
                 None
             }
             Some(info) if info.source == Source::NotFound => {
@@ -1021,7 +1029,12 @@ impl EduPythonApp {
                 match &self.python {
                     None => {
                         ui.spinner();
-                        ui.label(RichText::new("looking for Python…").weak());
+                        let text = if self.preparing_python {
+                            "preparing Python…"
+                        } else {
+                            "looking for Python…"
+                        };
+                        ui.label(RichText::new(text).weak());
                     }
                     Some(info) => {
                         let ok = info.source != Source::NotFound;
@@ -1030,6 +1043,10 @@ impl EduPythonApp {
                         let missing = info.missing();
                         let dot = if ok && !missing.is_empty() { Color32::from_rgb(230, 160, 40) } else { dot };
                         let click = if self.school.allow_change { "Click to change" } else { "Click for details" };
+                        let click = match info.bundled_error.as_deref().filter(|_| info.source != Source::Bundled) {
+                            Some(e) => format!("Built-in Python not usable: {e}\n{click}"),
+                            None => click.to_string(),
+                        };
                         let resp = ui
                             .add(IconButton::new(Icon::Dot).text(text).icon_color(dot).frame(false))
                             .on_hover_text(if self.school.show_paths {
@@ -1815,8 +1832,16 @@ impl eframe::App for EduPythonApp {
         // background work
         if let Some(rx) = &self.python_rx {
             if let Ok(info) = rx.try_recv() {
-                self.python = Some(info);
                 self.python_rx = None;
+                self.preparing_python = false;
+                if let Some(e) = info.bundled_error.clone().filter(|_| info.source != Source::Bundled) {
+                    let instead = match info.source {
+                        Source::NotFound => String::new(),
+                        _ => format!(" Using {} ({}) instead.", info.version, info.source.label()),
+                    };
+                    self.error(format!("The built-in Python could not be prepared: {e}.{instead}"));
+                }
+                self.python = Some(info);
             }
         }
         if let Some(Ok(result)) = self.booklet_rx.as_ref().map(|rx| rx.try_recv()) {

@@ -7,43 +7,112 @@
 
 use std::path::PathBuf;
 
-/// Path of the built-in interpreter, unpacking it on first use.
-/// Returns `None` in builds without an embedded runtime.
+/// The built-in interpreter, unpacking it on first use: `None` in builds
+/// without an embedded runtime, otherwise its path or why it could not be
+/// unpacked (shown to the pupil, so it is not a silent fallback).
 #[cfg(feature = "bundled-python")]
-pub fn embedded_python() -> Option<PathBuf> {
-    use std::io::Cursor;
+pub fn embedded_python() -> Option<Result<PathBuf, String>> {
+    Some(unpack_embedded())
+}
 
-    static ZIP: &[u8] = include_bytes!(env!("EDUPYTHON_PYTHON_ZIP"));
+#[cfg(not(feature = "bundled-python"))]
+pub fn embedded_python() -> Option<Result<PathBuf, String>> {
+    None
+}
 
+/// True when the built-in Python still has to be unpacked (first start after
+/// installing or updating), so the UI can say "preparing" instead of "looking".
+#[cfg(feature = "bundled-python")]
+pub fn embedded_needs_unpack() -> bool {
+    match embedded_paths() {
+        Some(p) => !(p.marker.exists() && p.exe.exists()),
+        None => false,
+    }
+}
+
+#[cfg(not(feature = "bundled-python"))]
+pub fn embedded_needs_unpack() -> bool {
+    false
+}
+
+#[cfg(feature = "bundled-python")]
+static ZIP: &[u8] = include_bytes!(env!("EDUPYTHON_PYTHON_ZIP"));
+
+#[cfg(feature = "bundled-python")]
+struct EmbeddedPaths {
+    base: PathBuf,
+    dir: PathBuf,
+    exe: PathBuf,
+    marker: PathBuf,
+}
+
+#[cfg(feature = "bundled-python")]
+fn embedded_paths() -> Option<EmbeddedPaths> {
     let base = dirs::data_local_dir()?.join("EduPython");
     let dir = base.join(format!("python-{}-{}", env!("CARGO_PKG_VERSION"), ZIP.len()));
     let exe = if cfg!(windows) { dir.join("python.exe") } else { dir.join("bin").join("python3") };
     let marker = dir.join(".complete");
+    Some(EmbeddedPaths { base, dir, exe, marker })
+}
+
+#[cfg(feature = "bundled-python")]
+fn unpack_embedded() -> Result<PathBuf, String> {
+    use std::io::Cursor;
+    use std::time::{Duration, SystemTime};
+
+    let EmbeddedPaths { base, dir, exe, marker } = embedded_paths().ok_or("no app-data folder")?;
     if marker.exists() && exe.exists() {
-        return Some(exe);
+        return Ok(exe);
     }
 
-    // Remove older unpacked runtimes and half-finished attempts.
+    // Remove older unpacked runtimes, and half-finished attempts that are no
+    // longer in progress (a second EduPython may be unpacking right now).
     if let Ok(entries) = std::fs::read_dir(&base) {
+        let stale = |e: &std::fs::DirEntry| {
+            let age = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok());
+            age.is_none_or(|a| a > Duration::from_secs(600))
+        };
         for e in entries.flatten() {
-            if e.file_name().to_string_lossy().starts_with("python-") {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("python-") || (name.starts_with("unpacking-") && stale(&e)) {
                 let _ = std::fs::remove_dir_all(e.path());
             }
         }
     }
-    let tmp = base.join(format!("unpacking-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).ok()?;
-    let mut archive = zip::ZipArchive::new(Cursor::new(ZIP)).ok()?;
-    archive.extract(&tmp).ok()?;
-    std::fs::rename(&tmp, &dir).ok()?;
-    std::fs::write(&marker, b"ok").ok()?;
-    exe.exists().then_some(exe)
-}
 
-#[cfg(not(feature = "bundled-python"))]
-pub fn embedded_python() -> Option<PathBuf> {
-    None
+    let tmp = base.join(format!("unpacking-{}", std::process::id()));
+    let result = (|| {
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).map_err(|e| format!("could not create {}: {e}", tmp.display()))?;
+        let mut archive = zip::ZipArchive::new(Cursor::new(ZIP)).map_err(|e| format!("damaged archive: {e}"))?;
+        archive.extract(&tmp).map_err(|e| format!("could not unpack into {}: {e}", base.display()))?;
+        // Antivirus software (e.g. Windows Defender) scans the new files and
+        // locks them for a moment, so the rename can fail at first: retry.
+        let mut last_err = None;
+        for _ in 0..20 {
+            match std::fs::rename(&tmp, &dir) {
+                Ok(()) => {
+                    last_err = None;
+                    break;
+                }
+                // Another EduPython finished unpacking first.
+                Err(_) if marker.exists() && exe.exists() => return Ok(()),
+                Err(e) => {
+                    last_err = Some(e);
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            }
+        }
+        if let Some(e) = last_err {
+            return Err(format!("could not move the unpacked files into place (blocked by antivirus?): {e}"));
+        }
+        if !exe.exists() {
+            return Err(format!("{} is missing after unpacking (removed by antivirus?)", exe.display()));
+        }
+        std::fs::write(&marker, b"ok").map_err(|e| format!("could not write {}: {e}", marker.display()))
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    result.map(|()| exe)
 }
 
 /// File name of the booklet that EduPython downloads (as pupils see it in the app-data folder).
