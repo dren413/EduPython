@@ -550,8 +550,11 @@ impl EduPythonApp {
             return;
         };
         let work = crate::build_exe::work_dir();
-        let _ = std::fs::remove_dir_all(&work);
-        let args = crate::build_exe::nuitka_args(&script, &work, &name, console, &source);
+        let plugin = match crate::build_exe::prepare(&work, console) {
+            Ok(p) => p,
+            Err(e) => return self.error(e),
+        };
+        let args = crate::build_exe::nuitka_args(&script, &work, &name, console, &source, plugin.as_deref());
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         self.console.clear();
         self.stderr_buf.clear();

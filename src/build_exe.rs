@@ -45,9 +45,57 @@ fn imports(source: &str, module: &str) -> bool {
     })
 }
 
+/// A Nuitka plugin that runs before the pupil's code: at the end of the
+/// program (also after an error) the console window waits for Enter.
+/// Otherwise a double-clicked console program closes its window at once and
+/// the pupil never sees the last output. Only on Windows: a Terminal on
+/// macOS / Linux stays open anyway. The pupil's code and its line numbers
+/// stay as they are.
+const PAUSE_PLUGIN: &str = r#"from nuitka.plugins.PluginBase import NuitkaPluginBase
+
+PAUSE = """
+def _edupython_pause():
+    import sys
+    if sys.platform == "win32":
+        try:
+            sys.stdout.flush()
+            input("\\nPress Enter to close this window...")
+        except BaseException:
+            pass
+__import__("atexit").register(_edupython_pause)
+del _edupython_pause
+"""
+
+
+class EduPythonPause(NuitkaPluginBase):
+    plugin_name = "edupython-pause"
+    plugin_desc = "Keeps the console window open at the end of the program."
+
+    @staticmethod
+    def isAlwaysEnabled():
+        return True
+
+    def createPreModuleLoadCode(self, module):
+        if module.getFullName() == "__main__":
+            return PAUSE, "EduPython: wait for Enter before the console window closes."
+"#;
+
+/// Create the work folder (empty) and, for console programs, the pause
+/// plugin in it. Returns the plugin's path.
+pub fn prepare(work: &Path, console: bool) -> Result<Option<PathBuf>, String> {
+    let _ = std::fs::remove_dir_all(work);
+    std::fs::create_dir_all(work).map_err(|e| format!("Could not create {}: {e}", work.display()))?;
+    if !console {
+        return Ok(None);
+    }
+    let plugin = work.join("edupython_pause.py");
+    std::fs::write(&plugin, PAUSE_PLUGIN).map_err(|e| format!("Could not write {}: {e}", plugin.display()))?;
+    Ok(Some(plugin))
+}
+
 /// Arguments for `python -m nuitka`: one file, written to `out_dir/name`.
 /// Imported project files are followed and compiled in as well.
-pub fn nuitka_args(script: &str, out_dir: &Path, name: &str, console: bool, source: &str) -> Vec<String> {
+pub fn nuitka_args(script: &str, out_dir: &Path, name: &str, console: bool, source: &str, plugin: Option<&Path>) -> Vec<String> {
     let mut args: Vec<String> = [
         "-m",
         "nuitka",
@@ -69,6 +117,9 @@ pub fn nuitka_args(script: &str, out_dir: &Path, name: &str, console: bool, sour
     }
     if imports(source, "tkinter") {
         args.push("--enable-plugin=tk-inter".into());
+    }
+    if let Some(plugin) = plugin {
+        args.push(format!("--user-plugin={}", plugin.display()));
     }
     args.push(script.into());
     args
@@ -126,14 +177,29 @@ mod tests {
 
     #[test]
     fn nuitka_gets_one_file_and_the_output_name() {
-        let args = nuitka_args("pong.py", Path::new("/tmp/w"), "pong", true, "import pygame\n");
+        let args = nuitka_args("pong.py", Path::new("/tmp/w"), "pong", false, "import pygame\n", None);
         assert_eq!(&args[..3], ["-m", "nuitka", "--onefile"]);
         assert!(args.contains(&"--output-filename=pong".to_string()));
         assert!(args.contains(&format!("--output-dir={}", Path::new("/tmp/w").display())));
         assert_eq!(args.last().unwrap(), "pong.py");
-        assert!(!args.iter().any(|a| a.contains("tk-inter")));
-        let tk = nuitka_args("gui.py", Path::new("/tmp/w"), "gui", false, "import tkinter as tk\n");
+        assert!(!args.iter().any(|a| a.contains("tk-inter") || a.contains("--user-plugin")));
+        let tk = nuitka_args("gui.py", Path::new("/tmp/w"), "gui", false, "import tkinter as tk\n", None);
         assert!(tk.contains(&"--enable-plugin=tk-inter".to_string()));
+        let ci = nuitka_args("ages.py", Path::new("/tmp/w"), "ages", true, "input()\n", Some(Path::new("/tmp/w/p.py")));
+        assert!(ci.contains(&format!("--user-plugin={}", Path::new("/tmp/w/p.py").display())));
+        assert_eq!(ci.last().unwrap(), "ages.py", "the script stays last");
+    }
+
+    #[test]
+    fn console_programs_get_the_pause_plugin() {
+        let work = std::env::temp_dir().join(format!("edupython-prepare-test-{}", std::process::id()));
+        let plugin = prepare(&work, true).unwrap().unwrap();
+        let text = std::fs::read_to_string(&plugin).unwrap();
+        assert!(text.contains("class EduPythonPause(NuitkaPluginBase)"));
+        assert!(text.contains(r#"input("\\nPress Enter"#), "Python must see \\n inside the inner string");
+        assert_eq!(prepare(&work, false).unwrap(), None);
+        assert!(!plugin.exists(), "the work folder starts empty");
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     #[test]

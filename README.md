@@ -69,7 +69,8 @@ UML class diagram. There is no web view, no Node.js, and nothing to install for 
   try it before and while programming. It is compiled with [Nuitka](https://nuitka.net) (built in),
   so the code cannot be read back out of it. It takes a few minutes; the first build on a Windows PC
   also downloads a C compiler (MinGW64, about 150 MB) once. pygame/tkinter programs get no console
-  window unless they use `input()`. Files the program opens itself (images, sounds, `.txt`) go next
+  window unless they use `input()`. Console programs (2CB/2CI, `print`/`input`) work too: their window
+  waits for Enter at the end, so the last output and error messages stay readable. Files the program opens itself (images, sounds, `.txt`) go next
   to the `.exe`. A Windows `.exe` must be built on Windows (on macOS/Linux it builds a program for that system).
 - **Booklet**: the exam reference booklet (PDF) in a side panel, with clickable table of
   contents and links, page jump, zoom
