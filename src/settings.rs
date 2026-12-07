@@ -18,10 +18,35 @@ pub struct Settings {
     /// Last page viewed in the booklet (0-based).
     pub booklet_page: usize,
     pub recent_projects: Vec<String>,
+    /// Python files opened or created on their own (without a project), newest first.
+    pub recent_files: Vec<String>,
     /// A booklet PDF the pupil chose (used when the school installed none).
     pub booklet_file: Option<String>,
     /// Folder the user chose for new projects (`None`: the one from the ini).
     pub projects_folder: Option<String>,
+    /// Folder the user chose for new Python files (`None`: the projects folder).
+    pub files_folder: Option<String>,
+}
+
+/// How many recent projects and recent files are remembered.
+pub const MAX_RECENT: usize = 10;
+
+/// Same entry in a recent list: equal after tidying (trailing separators;
+/// case and `/` on Windows), or the same folder or file on disk.
+fn same_entry(a: &str, b: &str) -> bool {
+    let tidy = |s: &str| {
+        let s = s.trim_end_matches(['/', '\\']);
+        if cfg!(windows) { s.replace('/', "\\").to_lowercase() } else { s.to_string() }
+    };
+    tidy(a) == tidy(b)
+        || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+}
+
+/// Put `entry` first, without duplicates, and keep at most `MAX_RECENT`.
+fn push_recent(list: &mut Vec<String>, entry: &str) {
+    list.retain(|d| !same_entry(d, entry));
+    list.insert(0, entry.to_string());
+    list.truncate(MAX_RECENT);
 }
 
 impl Default for Settings {
@@ -36,8 +61,10 @@ impl Default for Settings {
             uml_grid: true,
             booklet_page: 0,
             recent_projects: Vec::new(),
+            recent_files: Vec::new(),
             booklet_file: None,
             projects_folder: None,
+            files_folder: None,
         }
     }
 }
@@ -50,8 +77,16 @@ impl Settings {
     pub fn load() -> Self {
         path()
             .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|s| Self::from_json(&s))
             .unwrap_or_default()
+    }
+
+    fn from_json(json: &str) -> Option<Self> {
+        let mut s: Settings = serde_json::from_str(json).ok()?;
+        // A hand-edited or older settings file may hold longer lists.
+        s.recent_projects.truncate(MAX_RECENT);
+        s.recent_files.truncate(MAX_RECENT);
+        Some(s)
     }
 
     pub fn save(&self) {
@@ -68,19 +103,35 @@ impl Settings {
     /// counts (not `offered`), and going back to the ini's folder forgets it,
     /// so a later change of the ini still reaches everybody else.
     pub fn remember_projects_folder(&mut self, chosen: &str, offered: &str, ini: Option<&Path>) {
-        let same = |a: &str, b: &Path| Path::new(a).components().eq(b.components());
-        if ini.is_some_and(|d| same(chosen, d)) {
-            self.projects_folder = None;
-        } else if !same(chosen, Path::new(offered)) {
-            let path = std::path::absolute(chosen).unwrap_or_else(|_| chosen.into());
-            self.projects_folder = Some(path.to_string_lossy().into_owned());
-        }
+        remember_folder(&mut self.projects_folder, chosen, offered, ini);
+    }
+
+    /// Remember where a Python file was created (same rules as for projects).
+    pub fn remember_files_folder(&mut self, chosen: &str, offered: &str, ini: Option<&Path>) {
+        remember_folder(&mut self.files_folder, chosen, offered, ini);
     }
 
     pub fn add_recent(&mut self, dir: &str) {
-        self.recent_projects.retain(|d| d != dir);
-        self.recent_projects.insert(0, dir.to_string());
-        self.recent_projects.truncate(10);
+        push_recent(&mut self.recent_projects, dir);
+    }
+
+    pub fn add_recent_file(&mut self, file: &str) {
+        push_recent(&mut self.recent_files, file);
+    }
+
+    pub fn forget_recent(&mut self, entry: &str) {
+        self.recent_projects.retain(|d| !same_entry(d, entry));
+        self.recent_files.retain(|d| !same_entry(d, entry));
+    }
+}
+
+fn remember_folder(stored: &mut Option<String>, chosen: &str, offered: &str, ini: Option<&Path>) {
+    let same = |a: &str, b: &Path| Path::new(a).components().eq(b.components());
+    if ini.is_some_and(|d| same(chosen, d)) {
+        *stored = None;
+    } else if !same(chosen, Path::new(offered)) {
+        let path = std::path::absolute(chosen).unwrap_or_else(|_| chosen.into());
+        *stored = Some(path.to_string_lossy().into_owned());
     }
 }
 
@@ -105,5 +156,25 @@ mod tests {
         assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().projects_folder, None);
         s.remember_projects_folder(&ini, &other, Some(Path::new(&ini)));
         assert_eq!(s.projects_folder, None, "back to the ini's folder");
+    }
+
+    #[test]
+    fn recent_lists_are_capped_and_without_duplicates() {
+        let mut s = Settings::default();
+        for i in 0..15 {
+            s.add_recent_file(&format!("/school/ex{i}.py"));
+        }
+        assert_eq!(s.recent_files.len(), MAX_RECENT);
+        assert_eq!(s.recent_files[0], "/school/ex14.py");
+        s.add_recent("/school/Pong");
+        s.add_recent("/school/Pong/");
+        assert_eq!(s.recent_projects, ["/school/Pong/"]);
+        s.forget_recent("/school/Pong");
+        assert!(s.recent_projects.is_empty());
+        // Longer lists in the settings file are cut when loading.
+        let long: Vec<String> = (0..20).map(|i| format!("/p{i}")).collect();
+        let json = serde_json::json!({ "recent_projects": long, "recent_files": long }).to_string();
+        let s = Settings::from_json(&json).unwrap();
+        assert_eq!((s.recent_projects.len(), s.recent_files.len()), (MAX_RECENT, MAX_RECENT));
     }
 }

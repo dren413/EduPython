@@ -55,7 +55,8 @@ UML class diagram. There is no web view, no Node.js, and nothing to install for 
 - **Open File** (Ctrl+Shift+O): open single `.py` files without a project; they work like dropped files.
 - **Open with**: right-click a `.py` file > *Open with* > EduPython. (Windows exe: choose the exe once
   with *Choose another app*. Linux: run `install.sh` once.)
-- **Templates**: Script (2CB, the BMI exercise 3.9), Classes (1CB), Pygame (1CB, the Pong exercise 5.19), Empty.
+- **New Python file** (Ctrl+N): one file on its own, no project folder (e.g. one file per 2CB exercise). Empty or the Pygame skeleton (window and game loop, as in the booklet). New files go next to the open one; the start screen lists recent files.
+- **New project** (Ctrl+Shift+N): several files, classes and UML (1CB). Demo projects (BMI exercise 3.9, Classes, Pong exercise 5.19) are still offered but will be removed in a later version.
 - **Python**: uses the built-in Python (release builds) or finds an installed one.
   Click the Python version in the toolbar to see the interpreter, all installed libraries with
   their versions, and to install pygame-ce into it.

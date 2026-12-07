@@ -14,27 +14,47 @@ pub enum Template {
     Empty,
     Script,
     Classes,
+    PygameSkeleton,
     Pygame,
 }
 
 impl Template {
-    pub const ALL: [Template; 4] = [Template::Script, Template::Classes, Template::Pygame, Template::Empty];
+    /// The normal choices: one file with the name the pupil chooses.
+    pub const MAIN: [Template; 2] = [Template::Empty, Template::PygameSkeleton];
+    /// Demo projects with fixed files, to be removed in a later version.
+    pub const DEMO: [Template; 3] = [Template::Script, Template::Classes, Template::Pygame];
+
+    /// True when the project's file gets the name the pupil chooses.
+    pub fn asks_file_name(self) -> bool {
+        Template::MAIN.contains(&self)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
             Template::Script => "Script (2CB) – BMI with input, print and if",
             Template::Classes => "Classes (1CB) – a class in its own file",
+            Template::PygameSkeleton => "Pygame (Skeleton) – a window and the game loop",
             Template::Pygame => "Pygame (1CB) – Pong with Paddle and Ball classes",
-            Template::Empty => "Empty – just main.py",
+            Template::Empty => "Empty Python file",
         }
     }
 
-    fn files(self) -> Vec<(&'static str, &'static str)> {
+    /// The code of a new Python file (for `MAIN` templates).
+    pub fn code(self) -> &'static str {
         match self {
-            Template::Empty => vec![("main.py", "")],
-            Template::Script => vec![("main.py", TEMPLATE_SCRIPT)],
-            Template::Classes => vec![("main.py", TEMPLATE_CLASSES_MAIN), ("point.py", TEMPLATE_CLASSES_POINT)],
-            Template::Pygame => vec![("main.py", TEMPLATE_PYGAME_PONG)],
+            Template::PygameSkeleton => TEMPLATE_PYGAME_SKELETON,
+            _ => "",
+        }
+    }
+
+    /// The files to create; `file` is the pupil's file name (for `MAIN` templates).
+    fn files(self, file: &str) -> Vec<(String, &'static str)> {
+        let fixed = |v: Vec<(&str, &'static str)>| v.into_iter().map(|(n, t)| (n.to_string(), t)).collect();
+        match self {
+            Template::Empty | Template::PygameSkeleton => vec![(file.to_string(), self.code())],
+            Template::Script => fixed(vec![("main.py", TEMPLATE_SCRIPT)]),
+            Template::Classes => fixed(vec![("main.py", TEMPLATE_CLASSES_MAIN), ("point.py", TEMPLATE_CLASSES_POINT)]),
+            Template::Pygame => fixed(vec![("main.py", TEMPLATE_PYGAME_PONG)]),
         }
     }
 }
@@ -66,6 +86,9 @@ const TEMPLATE_CLASSES_POINT: &str = r#"class Point:
 "#;
 
 /// Exercise 5.19 (1CB): Pong with a Paddle and a Ball class.
+/// The pygame skeleton from the booklet: a window and the game loop.
+const TEMPLATE_PYGAME_SKELETON: &str = include_str!("../assets/templates/pygame_skeleton.py");
+
 const TEMPLATE_PYGAME_PONG: &str = include_str!("../assets/templates/pong.py");
 
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -132,6 +155,12 @@ pub fn sanitize_name(name: &str) -> String {
 }
 
 /// Normalise a new file name (`player` → `player.py`) and validate it.
+/// Libraries pupils import; a file with one of these names would replace them.
+const SHADOWED_MODULES: [&str; 14] = [
+    "pygame", "sys", "math", "random", "time", "turtle", "numpy", "matplotlib", "os", "string", "statistics",
+    "tkinter", "datetime", "json",
+];
+
 pub fn python_file_name(name: &str) -> Result<String, String> {
     let mut n = sanitize_name(name);
     if n.is_empty() {
@@ -146,7 +175,27 @@ pub fn python_file_name(name: &str) -> Result<String, String> {
     if !valid {
         return Err("Use only letters, digits and _ (so the file can be imported).".into());
     }
+    // A file named like a library hides it: `import pygame` would load pygame.py.
+    if SHADOWED_MODULES.contains(&stem.to_lowercase().as_str()) {
+        return Err(format!("{n} would hide Python's {stem} library. Please choose another name."));
+    }
     Ok(n)
+}
+
+/// Create a Python file on its own (no project), e.g. for a 2CB exercise.
+/// The folder is created if needed; an existing file is never overwritten.
+pub fn create_python_file(folder: &Path, name: &str, template: Template) -> Result<PathBuf, String> {
+    let name = python_file_name(name)?;
+    if folder.as_os_str().is_empty() {
+        return Err("Please choose a folder.".into());
+    }
+    let path = folder.join(&name);
+    if path.exists() {
+        return Err(format!("'{name}' already exists there. Choose another name, or open it with Open Python File."));
+    }
+    fs::create_dir_all(folder).map_err(|e| format!("Could not create the folder: {e}"))?;
+    fs::write(&path, template.code()).map_err(|e| format!("Could not create {name}: {e}"))?;
+    Ok(path)
 }
 
 impl Project {
@@ -154,18 +203,21 @@ impl Project {
         self.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
 
-    pub fn create(parent: &Path, name: &str, template: Template) -> Result<Project, String> {
+    /// Create a project folder. `file` is the file name for `MAIN` templates
+    /// (".py" is added if missing); demo templates ignore it.
+    pub fn create(parent: &Path, name: &str, template: Template, file: &str) -> Result<Project, String> {
         let name = sanitize_name(name);
         if name.is_empty() {
             return Err("Please enter a project name.".into());
         }
+        let file_name = if template.asks_file_name() { python_file_name(file)? } else { String::new() };
         let dir = parent.join(&name);
         if dir.exists() {
             return Err(format!("A folder named '{name}' already exists there."));
         }
         fs::create_dir_all(&dir).map_err(|e| format!("Could not create the folder: {e}"))?;
-        for (file, content) in template.files() {
-            fs::write(dir.join(file), content).map_err(|e| format!("Could not write {file}: {e}"))?;
+        for (file, content) in template.files(&file_name) {
+            fs::write(dir.join(&file), content).map_err(|e| format!("Could not write {file}: {e}"))?;
         }
         let mut p = Project::open(&dir)?;
         p.meta_dirty = true;
@@ -376,7 +428,7 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("edupython-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
-        let mut p = Project::create(&tmp, "Demo", Template::Classes).unwrap();
+        let mut p = Project::create(&tmp, "Demo", Template::Classes, "").unwrap();
         assert_eq!(p.files[0].name, "main.py");
         assert_eq!(p.files.len(), 2);
         let i = p.add_file("player").unwrap();
@@ -402,7 +454,7 @@ mod tests {
         let ext = other.join("main.py");
         fs::write(&ext, "print(1)\r\n").unwrap();
 
-        let mut p = Project::create(&tmp, "Demo", Template::Script).unwrap();
+        let mut p = Project::create(&tmp, "Demo", Template::Script, "").unwrap();
         let project_main = fs::read_to_string(tmp.join("Demo/main.py")).unwrap();
         let i = p.open_file(&ext).unwrap();
         assert_eq!((i, p.files[i].name.as_str(), p.files[i].text.as_str()), (1, "main.py (2)", "print(1)\n"));
@@ -447,9 +499,9 @@ mod tests {
 
     #[test]
     fn pong_template_shows_paddle_and_ball() {
-        let files = Template::Pygame.files();
+        let files = Template::Pygame.files("");
         assert_eq!(files.len(), 1);
-        let classes = crate::uml::parser::parse_project(files.iter().map(|(n, t)| (*n, *t)));
+        let classes = crate::uml::parser::parse_project(files.iter().map(|(n, t)| (n.as_str(), *t)));
         let names: Vec<&str> = classes.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["Paddle", "Ball"]);
         assert!(classes.iter().all(|c| c.bases.is_empty()));
@@ -457,5 +509,53 @@ mod tests {
         for a in ["x", "y", "r", "v", "score", "active", "vx", "vy", "gy"] {
             assert!(ball.attributes.iter().any(|x| x.name == a), "Ball.{a} missing");
         }
+    }
+
+    #[test]
+    fn pygame_skeleton_template_has_the_game_loop() {
+        let files = Template::PygameSkeleton.files("game.py");
+        assert_eq!(files.len(), 1);
+        let (name, code) = &files[0];
+        assert_eq!(name, "game.py");
+        assert!(code.contains("while not done:") && code.contains("clock.tick(FPS)"));
+        assert!(crate::uml::parser::parse_project(files.iter().map(|(n, t)| (n.as_str(), *t))).is_empty());
+    }
+
+    #[test]
+    fn main_templates_use_the_chosen_file_name() {
+        let tmp = std::env::temp_dir().join(format!("edupython-file-name-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        // The file name is checked before the folder is created.
+        assert!(Project::create(&tmp, "Game", Template::PygameSkeleton, "").is_err());
+        assert!(Project::create(&tmp, "Game", Template::PygameSkeleton, "pygame").is_err());
+        assert!(!tmp.join("Game").exists());
+        let p = Project::create(&tmp, "Game", Template::PygameSkeleton, "snake").unwrap();
+        assert_eq!(p.main_file, "snake.py");
+        assert!(fs::read_to_string(tmp.join("Game/snake.py")).unwrap().contains("pygame.init()"));
+        let p = Project::create(&tmp, "Notes", Template::Empty, "hello.py").unwrap();
+        assert_eq!(p.files.len(), 1);
+        assert_eq!(p.main_file, "hello.py");
+        assert!(fs::read_to_string(tmp.join("Notes/hello.py")).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn creates_a_python_file_without_a_project() {
+        let tmp = std::env::temp_dir().join(format!("edupython-single-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let folder = tmp.join("2CB");
+        let path = create_python_file(&folder, "ex3_9", Template::PygameSkeleton).unwrap();
+        assert_eq!(path, folder.join("ex3_9.py"));
+        assert!(fs::read_to_string(&path).unwrap().contains("pygame.init()"));
+        assert!(!folder.join(META_FILE).exists(), "no project files");
+        fs::write(&path, "print('mine')").unwrap();
+        assert!(create_python_file(&folder, "ex3_9.py", Template::Empty).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "print('mine')", "never overwritten");
+        assert!(create_python_file(&folder, "random", Template::Empty).is_err());
+        let p = Project::open_single(&create_python_file(&folder, "bmi", Template::Empty).unwrap()).unwrap();
+        assert!(p.loose);
+        assert_eq!(p.files[0].text, "");
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
