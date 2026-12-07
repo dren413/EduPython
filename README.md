@@ -64,6 +64,13 @@ UML class diagram. There is no web view, no Node.js, and nothing to install for 
   numbers. Every page shows the **full path of the file**, the login name and the date, so a
   teacher knows whose printout it is. Windows and macOS use the system's own print dialog;
   on Linux the PDF opens in the PDF viewer.
+- **Build .exe** (File menu, mainly for teachers): turns the open file and the files it imports into
+  one program that runs without Python, e.g. the exam game in the pupils' exam folder, so they can
+  try it before and while programming. It is compiled with [Nuitka](https://nuitka.net) (built in),
+  so the code cannot be read back out of it. It takes a few minutes; the first build on a Windows PC
+  also downloads a C compiler (MinGW64, about 150 MB) once. pygame/tkinter programs get no console
+  window unless they use `input()`. Files the program opens itself (images, sounds, `.txt`) go next
+  to the `.exe`. A Windows `.exe` must be built on Windows (on macOS/Linux it builds a program for that system).
 - **Booklet**: the exam reference booklet (PDF) in a side panel, with clickable table of
   contents and links, page jump, zoom
   (buttons, Ctrl + mouse wheel or trackpad pinch) and **search** (Ctrl+F; finds French words

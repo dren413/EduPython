@@ -44,6 +44,8 @@ enum Dialog {
     Python { input: String, error: String },
     /// Print (export = false) or export as PDF; `all` = every file of the project.
     Print { export: bool, all: bool },
+    /// Build a stand-alone program (.exe) of the open file with Nuitka.
+    BuildExe { console: bool },
     About,
     Message(String),
     Shortcuts,
@@ -58,6 +60,15 @@ enum Dialog {
 enum RunKind {
     Program,
     PipInstall,
+    BuildExe,
+}
+
+/// A Nuitka build in progress: its work folder, the program's file name
+/// there, and where the user wants the program.
+struct BuildJob {
+    work: PathBuf,
+    name: String,
+    dest: PathBuf,
 }
 
 pub struct EduPythonApp {
@@ -74,6 +85,7 @@ pub struct EduPythonApp {
     booklet_error: Option<String>,
     runner: Option<Runner>,
     run_kind: RunKind,
+    build: Option<BuildJob>,
     console: Console,
     stderr_buf: String,
     classes: Vec<ClassInfo>,
@@ -151,6 +163,7 @@ impl EduPythonApp {
             booklet_error: None,
             runner: None,
             run_kind: RunKind::Program,
+            build: None,
             console: Console::default(),
             stderr_buf: String::new(),
             classes: Vec::new(),
@@ -518,6 +531,83 @@ impl EduPythonApp {
         }
     }
 
+    /// Build a stand-alone program of the open file with Nuitka (asks where
+    /// to save it). Nuitka's messages appear in the console.
+    fn build_exe(&mut self, console: bool, ctx: &Context) {
+        if self.is_running() || self.project.is_none() || !self.save() {
+            return;
+        }
+        let Some(info) = self.python_ready() else { return };
+        let p = self.project.as_ref().unwrap();
+        let idx = self.active.min(p.files.len().saturating_sub(1));
+        let path = p.path_of(idx);
+        let source = p.files[idx].text.clone();
+        let script = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| p.dir.clone());
+        let name = crate::build_exe::program_name(&path);
+        let Some(dest) = rfd::FileDialog::new().set_title("Save the program as").set_directory(&dir).set_file_name(&name).save_file()
+        else {
+            return;
+        };
+        let work = crate::build_exe::work_dir();
+        let _ = std::fs::remove_dir_all(&work);
+        let args = crate::build_exe::nuitka_args(&script, &work, &name, console, &source);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.console.clear();
+        self.stderr_buf.clear();
+        self.error_marker = None;
+        self.console.push(Kind::Info, &format!("Building {name} from {script} with Nuitka…\n"));
+        self.console.push(
+            Kind::Info,
+            "This takes a few minutes. The first time, Nuitka may also download a C compiler (about 150 MB).\n",
+        );
+        match Runner::start(&info.exec, &dir, &args, ctx) {
+            Ok(r) => {
+                self.runner = Some(r);
+                self.run_kind = RunKind::BuildExe;
+                self.build = Some(BuildJob { work, name, dest });
+                self.status = "Building the program…".into();
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    fn after_build(&mut self, code: Option<i32>) {
+        let Some(job) = self.build.take() else { return };
+        if code != Some(0) {
+            let _ = std::fs::remove_dir_all(&job.work);
+            // `python -m nuitka` says "No module named nuitka" (no quotes).
+            if self.stderr_buf.contains("No module named nuitka") || missing_module(&self.stderr_buf).as_deref() == Some("nuitka") {
+                let python = self.python.as_ref().map(|p| p.exec.display()).unwrap_or_else(|| "python".into());
+                self.console.push(
+                    Kind::Hint,
+                    &format!(
+                        "Nuitka is not installed in this Python. The built-in Python of EduPython has it; \
+                         otherwise install it with:\n    \"{python}\" -m pip install \"nuitka[onefile]\"\n"
+                    ),
+                );
+            }
+            self.error(if code.is_some() { "── Building the program failed (see the messages above) ──" } else { "── Build stopped ──" });
+            self.status.clear();
+            return;
+        }
+        match crate::build_exe::finish(&job.work, &job.name, &job.dest) {
+            Ok(()) => {
+                self.info(format!("── Saved {} ──", job.dest.display()));
+                self.console.push(
+                    Kind::Hint,
+                    "Files the program opens itself (images, sounds, .txt) must be next to it, as they were next to the .py file.\n",
+                );
+                self.status = format!("Program saved: {}", job.dest.display());
+                crate::build_exe::reveal(&job.dest);
+            }
+            Err(e) => {
+                self.error(e);
+                self.status.clear();
+            }
+        }
+    }
+
     fn stop(&mut self) {
         if let Some(r) = self.runner.as_mut() {
             if r.is_running() {
@@ -555,6 +645,10 @@ impl EduPythonApp {
         if self.run_kind == RunKind::PipInstall {
             self.info("Checking Python again…");
             self.redetect_python(ctx);
+            return;
+        }
+        if self.run_kind == RunKind::BuildExe {
+            self.after_build(code);
             return;
         }
         // Mark the last line of *our* code mentioned in the traceback.
@@ -999,6 +1093,11 @@ impl EduPythonApp {
                 }
                 if ui.add_enabled(has_project, egui::Button::new("Export as PDF…")).clicked() {
                     self.dialog = Some(Dialog::Print { export: true, all: true });
+                }
+                if ui.add_enabled(has_project && !self.is_running(), egui::Button::new(crate::build_exe::menu_label())).clicked() {
+                    let p = self.project.as_ref().unwrap();
+                    let text = p.files.get(self.active).map(|f| f.text.as_str()).unwrap_or("");
+                    self.dialog = Some(Dialog::BuildExe { console: crate::build_exe::needs_console(text) });
                 }
                 ui.separator();
                 if ui.button(if self.school.allow_change { "Python Interpreter…" } else { "Python Interpreter" }).clicked() {
@@ -1619,6 +1718,30 @@ impl EduPythonApp {
                         let (export, all) = (*export, *all);
                         self.print_pdf(export, all);
                         keep = false;
+                    }
+                    keep &= !cancel;
+                }
+                Dialog::BuildExe { console } => {
+                    ui.heading(if cfg!(windows) { "Build .exe" } else { "Build Program" });
+                    ui.add_space(6.0);
+                    let current = self.project.as_ref().and_then(|p| p.files.get(self.active)).map(|f| f.name.clone()).unwrap_or_default();
+                    ui.label(format!("Turns {current} (and the files it imports) into one program that runs without Python or EduPython."));
+                    ui.label(RichText::new("Pupils cannot read the code back out of it.").weak());
+                    ui.add_space(4.0);
+                    ui.checkbox(console, "Show a console window (for print() and input())");
+                    ui.add_space(4.0);
+                    if !cfg!(windows) {
+                        ui.label(
+                            RichText::new("This builds a program for this computer's system only. For a Windows .exe, build it on Windows.")
+                                .color(Color32::from_rgb(220, 140, 40)),
+                        );
+                    }
+                    ui.label(RichText::new("It takes a few minutes; the first build on a computer takes longer.").weak());
+                    let (ok, cancel) = ok_cancel(ui, "Build…", enter);
+                    if ok {
+                        let console = *console;
+                        keep = false;
+                        self.build_exe(console, ctx);
                     }
                     keep &= !cancel;
                 }

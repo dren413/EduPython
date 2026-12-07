@@ -2,6 +2,7 @@
 
 mod app;
 mod booklet;
+mod build_exe;
 mod config;
 mod console;
 mod editor;

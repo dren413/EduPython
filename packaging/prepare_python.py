@@ -25,7 +25,15 @@ import urllib.request
 import zipfile
 
 RELEASES = "https://api.github.com/repos/astral-sh/python-build-standalone/releases?per_page=5"
-EXTRA_PACKAGES = ["pygame-ce", "numpy", "matplotlib"]  # pygame-ce is imported as `pygame`
+EXTRA_PACKAGES = [
+    "pygame-ce",  # imported as `pygame`
+    "numpy",
+    "matplotlib",
+    # File > Build .exe: compiles a program into one .exe (teachers put the
+    # exam game in the pupils' folder). [onefile] adds zstandard, which makes
+    # the .exe about 4 times smaller.
+    "nuitka[onefile]",
+]
 # Not needed by pupils; removing them makes the download smaller.
 REMOVE = ["test", "idlelib", "lib2to3", "ensurepip", "turtledemo", "pydoc_data"]
 
@@ -92,7 +100,7 @@ def main():
                 dirnames.remove(d)
 
     # Nothing that is needed may have been removed above.
-    check = "import numpy, matplotlib.pyplot, tkinter; print('numpy', numpy.__version__, 'matplotlib', matplotlib.__version__)"
+    check = "import numpy, matplotlib.pyplot, tkinter, nuitka, zstandard; print('numpy', numpy.__version__, 'matplotlib', matplotlib.__version__)"
     subprocess.check_call([exe, "-B", "-c", check], env={**os.environ, "MPLBACKEND": "Agg"})
 
     # Zip with permissions kept; symlinks are stored as plain copies.
