@@ -69,6 +69,7 @@ struct BuildJob {
     work: PathBuf,
     name: String,
     dest: PathBuf,
+    started: std::time::Instant,
 }
 
 pub struct EduPythonApp {
@@ -568,8 +569,7 @@ impl EduPythonApp {
             Ok(r) => {
                 self.runner = Some(r);
                 self.run_kind = RunKind::BuildExe;
-                self.build = Some(BuildJob { work, name, dest });
-                self.status = "Building the program…".into();
+                self.build = Some(BuildJob { work, name, dest, started: std::time::Instant::now() });
             }
             Err(e) => self.error(e),
         }
@@ -596,7 +596,8 @@ impl EduPythonApp {
         }
         match crate::build_exe::finish(&job.work, &job.name, &job.dest) {
             Ok(()) => {
-                self.info(format!("── Saved {} ──", job.dest.display()));
+                let secs = job.started.elapsed().as_secs();
+                self.info(format!("── Saved {} (in {}:{:02}) ──", job.dest.display(), secs / 60, secs % 60));
                 self.console.push(
                     Kind::Hint,
                     "Files the program opens itself (images, sounds, .txt) must be next to it, as they were next to the .py file.\n",
@@ -622,6 +623,11 @@ impl EduPythonApp {
     }
 
     fn poll_runner(&mut self, ctx: &Context) {
+        // Nuitka is silent for minutes: the clock next to the spinner shows
+        // that it still works, so repaint every second.
+        if self.build.is_some() && self.is_running() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
         let Some(r) = self.runner.as_mut() else { return };
         for ev in r.poll() {
             match ev {
@@ -634,7 +640,19 @@ impl EduPythonApp {
                 }
                 RunEvent::Stderr(s) => {
                     self.stderr_buf.push_str(&s);
-                    self.console.push(Kind::Err, &s);
+                    if self.run_kind == RunKind::BuildExe {
+                        // Nuitka writes all its messages to stderr; they are not errors.
+                        self.console.push(Kind::Out, &s);
+                        if s.contains("Backend C compiler:") {
+                            self.console.push(
+                                Kind::Hint,
+                                "Now the C code is compiled. This is the longest step and Nuitka shows no progress \
+                                 meanwhile: the first time on a PC it can take 10 minutes or more.\n",
+                            );
+                        }
+                    } else {
+                        self.console.push(Kind::Err, &s);
+                    }
                 }
                 RunEvent::Exit(code) => {
                     self.console.end_line();
@@ -1210,6 +1228,11 @@ impl EduPythonApp {
             }
             if running {
                 ui.spinner();
+                if let Some(job) = &self.build {
+                    let secs = job.started.elapsed().as_secs();
+                    ui.label(format!("Building {}… {}:{:02}", job.name, secs / 60, secs % 60));
+                    ui.label(RichText::new("this takes several minutes").weak());
+                }
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

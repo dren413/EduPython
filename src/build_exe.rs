@@ -114,6 +114,10 @@ pub fn nuitka_args(script: &str, out_dir: &Path, name: &str, console: bool, sour
         // "attach": no console window when double-clicked, but print()
         // still shows when it is started from a command prompt.
         args.push(format!("--windows-console-mode={}", if console { "force" } else { "attach" }));
+        // The runtime DLLs the program needs come from EduPython's Python
+        // folder and are always included. Without this, Nuitka warns that it
+        // found no Visual Studio to take extra copies from, which only worries.
+        args.push("--include-windows-runtime-dlls=no".into());
     }
     if imports(source, "tkinter") {
         args.push("--enable-plugin=tk-inter".into());
