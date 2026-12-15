@@ -16,7 +16,7 @@ pub fn program_name(script: &Path) -> String {
 /// Menu entry: on Windows it builds an `.exe`, elsewhere a program for this
 /// system (which pupils on Windows cannot use).
 pub fn menu_label() -> &'static str {
-    if cfg!(windows) { "Build .exe…" } else { "Build Program…" }
+    if cfg!(windows) { crate::lang::t("Build .exe…") } else { crate::lang::t("Build Program…") }
 }
 
 /// True if the program reads the keyboard in the console (`input()`), so its
@@ -83,12 +83,12 @@ class EduPythonPause(NuitkaPluginBase):
 /// plugin in it. Returns the plugin's path.
 pub fn prepare(work: &Path, console: bool) -> Result<Option<PathBuf>, String> {
     let _ = std::fs::remove_dir_all(work);
-    std::fs::create_dir_all(work).map_err(|e| format!("Could not create {}: {e}", work.display()))?;
+    std::fs::create_dir_all(work).map_err(|e| crate::lang::tr!("Could not create {}: {e}", "Impossible de créer {}. {e}", work.display()))?;
     if !console {
         return Ok(None);
     }
     let plugin = work.join("edupython_pause.py");
-    std::fs::write(&plugin, PAUSE_PLUGIN).map_err(|e| format!("Could not write {}: {e}", plugin.display()))?;
+    std::fs::write(&plugin, PAUSE_PLUGIN).map_err(|e| crate::lang::tr!("Could not write {}: {e}", "Impossible d’écrire dans {}. {e}", plugin.display()))?;
     Ok(Some(plugin))
 }
 
@@ -138,7 +138,7 @@ pub fn work_dir() -> PathBuf {
 pub fn finish(work: &Path, name: &str, dest: &Path) -> Result<(), String> {
     let built = work.join(name);
     if !built.is_file() {
-        return Err(format!("Nuitka finished, but {name} was not created."));
+        return Err(crate::lang::tr!("Nuitka finished, but {name} was not created.", "Nuitka a terminé sans créer {name}."));
     }
     // A rename fails across drives (temp folder on C:, exam folder on a share).
     let moved = std::fs::rename(&built, dest).or_else(|_| {
@@ -148,7 +148,7 @@ pub fn finish(work: &Path, name: &str, dest: &Path) -> Result<(), String> {
         temp.persist(dest).map(|_| ()).map_err(|e| e.error)
     });
     let _ = std::fs::remove_dir_all(work);
-    moved.map_err(|e| format!("Could not save {}: {e} (is it still running?)", dest.display()))
+    moved.map_err(|e| crate::lang::tr!("Could not save {}: {e} (is it still running?)", "Impossible d’enregistrer {}. {e} Le programme est-il encore en cours ?", dest.display()))
 }
 
 /// Show the file in Explorer / Finder (Linux: open its folder).

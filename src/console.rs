@@ -174,7 +174,12 @@ impl Console {
             .show_rows(ui, row_h, self.lines.len(), |ui, range| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 for line in self.lines.range(range) {
-                    let mut rt = RichText::new(if line.text.is_empty() { " " } else { &line.text })
+                    let display = if line.kind == Kind::Err {
+                        crate::lang::python_message(&line.text)
+                    } else {
+                        std::borrow::Cow::Borrowed(line.text.as_str())
+                    };
+                    let mut rt = RichText::new(if display.is_empty() { " " } else { display.as_ref() })
                         .font(font.clone())
                         .color(colors(line.kind));
                     if line.kind == Kind::Input {
@@ -183,7 +188,7 @@ impl Console {
                     if let Some((file, l)) = &line.link {
                         let resp = ui
                             .add(egui::Label::new(rt.underline()).wrap_mode(TextWrapMode::Extend).sense(Sense::click()))
-                            .on_hover_text("Click to show this line in the editor");
+                            .on_hover_text(crate::lang::t("Click to show this line in the editor"));
                         if resp.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
@@ -191,7 +196,10 @@ impl Console {
                             action = ConsoleAction::Goto(file.clone(), *l);
                         }
                     } else {
-                        ui.add(egui::Label::new(rt).wrap_mode(TextWrapMode::Extend));
+                        let resp = ui.add(egui::Label::new(rt).wrap_mode(TextWrapMode::Extend));
+                        if display != line.text {
+                            resp.on_hover_text(&line.text);
+                        }
                     }
                 }
             });

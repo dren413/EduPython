@@ -130,13 +130,13 @@ impl UmlView {
         ui.horizontal_wrapped(|ui| {
             ui.strong("UML");
             ui.separator();
-            if ui.add(crate::icons::IconButton::new(crate::icons::Icon::Plus).text(crate::lang::t("Class"))).on_hover_text("Add a new class").clicked() {
+            if ui.add(crate::icons::IconButton::new(crate::icons::Icon::Plus).text(crate::lang::t("Class"))).on_hover_text(crate::lang::t("Add a new class")).clicked() {
                 action = Some(UmlAction::AddClass);
             }
-            if ui.button(crate::lang::t("Fit")).on_hover_text("Show the whole diagram").clicked() {
+            if ui.button(crate::lang::t("Fit")).on_hover_text(crate::lang::t("Show the whole diagram")).clicked() {
                 fit_clicked = true;
             }
-            if ui.button(crate::lang::t("Arrange")).on_hover_text("Arrange all boxes automatically").clicked() {
+            if ui.button(crate::lang::t("Arrange")).on_hover_text(crate::lang::t("Arrange all boxes automatically")).clicked() {
                 arrange_clicked = true;
             }
             if ui.button("−").clicked() {
@@ -146,7 +146,7 @@ impl UmlView {
             if ui.button("+").clicked() {
                 zoom_btn = 1.2;
             }
-            if ui.button(crate::lang::t("Export SVG…")).on_hover_text("Save the diagram as an image (SVG)").clicked() {
+            if ui.button(crate::lang::t("Export SVG…")).on_hover_text(crate::lang::t("Save the diagram as an image (SVG)")).clicked() {
                 action = Some(UmlAction::ExportSvg);
             }
         });
@@ -360,7 +360,7 @@ impl UmlView {
             painter.text(
                 canvas.center(),
                 Align2::CENTER_CENTER,
-                "No classes yet.\nRight-click here (or press + Class) to add one,\nor write  class Name:  in your code.",
+                crate::lang::t("No classes yet.\nRight-click here (or press + Class) to add one,\nor write  class Name:  in your code."),
                 FontId::proportional(14.0),
                 col.muted,
             );
@@ -377,10 +377,10 @@ impl UmlView {
                     ui.separator();
                     if let Part::Method(m) = part {
                         let Some(method) = c.methods.get(*m) else {return};
-                        if ui.button(format!("Go to {}()", method.name)).clicked() {
+                        if ui.button(crate::lang::tr!("Go to {}()", "Aller à {}()", method.name)).clicked() {
                             action = Some(UmlAction::Goto { file: c.file.clone(), line: method.line });
                         }
-                        if ui.button(format!("Delete {}()", method.name)).clicked() {
+                        if ui.button(crate::lang::tr!("Delete {}()", "Supprimer {}()", method.name)).clicked() {
                             action = Some(UmlAction::DeleteMethod {
                                 class: c.name.clone(),
                                 line: method.line,
@@ -432,7 +432,7 @@ impl UmlView {
             painter.text(
                 canvas.left_bottom() + vec2(8.0, -6.0),
                 Align2::LEFT_BOTTOM,
-                "Drag boxes · double-click opens code · right-click to add members",
+                crate::lang::t("Drag boxes · double-click opens code · right-click to add members"),
                 FontId::proportional(11.0),
                 col.muted,
             );

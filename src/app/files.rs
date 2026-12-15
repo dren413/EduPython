@@ -12,8 +12,9 @@ impl EduPythonApp {
             Ok(names) => {
                 self.uml_stale = true;
                 self.error_marker = None;
-                self.dialog = Some(Dialog::Message(format!(
+                self.dialog = Some(Dialog::Message(crate::lang::tr!(
                     "Reloaded changes from disk in {}. Review them before continuing.",
+                    "Modifications rechargées depuis le disque dans {}. Vérifie-les avant de continuer.",
                     names.join(", ")
                 )));
                 false
@@ -28,7 +29,10 @@ impl EduPythonApp {
 
     fn file_problem(&mut self, idx: usize, reason: String) {
         self.dialog = Some(if idx == usize::MAX {
-            Dialog::Message(format!("{reason}\nCheck the project folder or reopen the project."))
+            Dialog::Message(crate::lang::tr!(
+                "{reason}\nCheck the project folder or reopen the project.",
+                "{reason}\nVérifie le dossier du projet ou rouvre le projet."
+            ))
         } else {
             Dialog::Conflict {
                 idx,
@@ -53,7 +57,7 @@ impl EduPythonApp {
             self.error(e);
             return false;
         }
-        self.status = "Saved".into();
+        self.status = t("Saved").into();
         true
     }
 
@@ -80,7 +84,7 @@ impl EduPythonApp {
         let p = self.project.as_mut().unwrap();
         let path = p.path_of(idx);
         let file = &p.files[idx];
-        ui.heading(format!("Check {}", file.name));
+        ui.heading(crate::lang::tr!("Check {}", "Vérifie {}", file.name));
         ui.label(reason.as_str());
         ui.label(crate::lang::t(
             "Your editor contents are still here. Reload discards your edits.",
@@ -111,8 +115,8 @@ impl EduPythonApp {
                     .save_file()
             {
                 *reason = match create_new(&dest, p.files[idx].text.as_bytes()) {
-                    Ok(()) => "Copy saved. You can now reload the original or keep editing.".into(),
-                    Err(e) => format!("Choose a new file name. {e}"),
+                    Ok(()) => t("Copy saved. You can now reload the original or keep editing.").into(),
+                    Err(e) => crate::lang::tr!("Choose a new file name. {e}", "Choisis un nouveau nom de fichier. {e}"),
                 };
             }
             if ui.button(crate::lang::t("Reload from disk")).clicked() {
@@ -180,7 +184,7 @@ impl EduPythonApp {
             })
             .collect();
         if files.len() != names.len() {
-            self.error("Check the selected files and try again.");
+            self.error(t("Check the selected files and try again."));
             return;
         }
         let name = if names.len() == 1 {
@@ -206,11 +210,15 @@ impl EduPythonApp {
                 .save_file()
             {
                 if !dest.extension().is_some_and(|s| s.eq_ignore_ascii_case("zip")) {
-                    self.error("Choose a .zip file.");
+                    self.error(t("Choose a .zip file."));
                     return;
                 }
                 match atomic_write(&dest, &bytes) {
-                    Ok(()) => self.info(format!("Assignment saved ({} files).", files.len())),
+                    Ok(()) => self.info(crate::lang::tr!(
+                        "Assignment saved ({} files).",
+                        "Devoir enregistré ({} fichiers).",
+                        files.len()
+                    )),
                     Err(e) => self.error(e.to_string()),
                 }
             }
@@ -226,16 +234,19 @@ impl EduPythonApp {
                 return;
             };
             if !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("pdf")) {
-                self.error("Choose a .pdf file.");
+                self.error(t("Choose a .pdf file."));
                 return;
             }
             match atomic_write(&path, &pdf) {
-                Ok(()) => self.info("PDF saved."),
-                Err(e) => self.error(format!("Could not save the PDF: {e}")),
+                Ok(()) => self.info(crate::lang::t("PDF saved.")),
+                Err(e) => self.error(crate::lang::tr!(
+                    "Could not save the PDF: {e}",
+                    "Impossible d’enregistrer le PDF. {e}"
+                )),
             }
         } else {
             match crate::print::print(&files, &info, &name) {
-                Ok(true) => self.status = "Print dialog opened".into(),
+                Ok(true) => self.status = t("Print dialog opened").into(),
                 Ok(false) => {}
                 Err(e) => self.error(e),
             }
@@ -250,7 +261,11 @@ mod tests {
 
     fn app(dir: &Path) -> EduPythonApp {
         let ini = dir.join("test.ini");
-        fs::write(&ini, "[school]\nprofile=exam\n[python]\npath=/missing\nfallback_search=no\n").unwrap();
+        fs::write(
+            &ini,
+            "[school]\nprofile=exam\n[python]\npath=/missing\nfallback_search=no\n",
+        )
+        .unwrap();
         let cc = eframe::CreationContext::_new_kittest(Context::default());
         EduPythonApp::new(&cc, None, Some(ini), None)
     }
@@ -332,5 +347,111 @@ mod tests {
         assert_eq!(a.visible_panels(1024.0), (false, true));
         a.focus_code = true;
         assert_eq!(a.visible_panels(1440.0), (false, false));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod drop_tests {
+    use super::*;
+    use std::{fs, sync::Arc};
+
+    #[derive(Debug)]
+    struct DropPath(PathBuf);
+    impl egui::DroppedFile for DropPath {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+
+    #[test]
+    fn dropping_a_booklet_opens_the_panel_and_keeps_a_safe_offline_copy() {
+        // Use an isolated profile for a real save and reopen. Never change
+        // process-wide HOME in a test runner shared with other tests.
+        let key = "EDUPYTHON_DROP_TEST_HOME";
+        let Some(home) = std::env::var_os(key).map(PathBuf::from) else {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().canonicalize().unwrap();
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "app::files::drop_tests::dropping_a_booklet_opens_the_panel_and_keeps_a_safe_offline_copy",
+                ])
+                .env(key, &dir)
+                .env("HOME", &dir)
+                .env("XDG_CONFIG_HOME", &dir)
+                .env("XDG_DATA_HOME", &dir)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+                "{result:?}"
+            );
+            return;
+        };
+        assert!(dirs::config_dir().unwrap().starts_with(&home));
+        assert!(dirs::data_local_dir().unwrap().starts_with(&home));
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut a = EduPythonApp::new(&cc, None, Some(home.join("missing.ini")), None);
+        a.school = SchoolConfig {
+            allow_downloads: false,
+            ..Default::default()
+        };
+        a.settings.show_booklet = false;
+        let pdf = home.join("Python reference.PDF");
+        let bytes = std::env::var_os("EDUPYTHON_TEST_BOOKLET")
+            .map(|path| fs::read(path).unwrap())
+            .unwrap_or_else(|| {
+                crate::print::make_pdf(
+                    &[crate::print::PrintFile {
+                        path: "example.py".into(),
+                        text: "print(42)".into(),
+                    }],
+                    &crate::print::PrintInfo {
+                        user: String::new(),
+                        date: String::new(),
+                    },
+                    "test",
+                )
+            });
+        fs::write(&pdf, &bytes).unwrap();
+        let drop_pdf = |app: &mut EduPythonApp| {
+            let input = egui::RawInput {
+                system_theme: Some(egui::Theme::Dark),
+                dropped_files: vec![Arc::new(DropPath(pdf.clone()))],
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| app.handle_dropped_files(ui.ctx())).textures_delta.clear();
+        };
+        drop_pdf(&mut a);
+        assert_eq!(ctx.theme(), egui::Theme::Light);
+        assert_eq!(a.visible_panels(800.0), (false, true));
+        let cached = a.booklet.as_ref().unwrap().path.clone();
+        assert_ne!(cached, pdf);
+        assert_eq!(fs::read(&cached).unwrap(), bytes);
+        a.project = Some(Project::create(&home, "exercise", Template::Classes, "").unwrap());
+        a.focus_code = true;
+        a.booklet = Some(Booklet::new(home.join("old.pdf"), "old".into(), 5));
+        drop_pdf(&mut a);
+        assert_eq!(a.visible_panels(1024.0), (false, true));
+        assert_eq!(a.booklet.as_ref().unwrap().page, 0);
+        fs::write(&pdf, b"%PDF-1.3 broken").unwrap();
+        drop_pdf(&mut a);
+        assert!(matches!(a.dialog, Some(Dialog::Message(_))));
+        assert_eq!(fs::read(&cached).unwrap(), bytes);
+        fs::remove_file(&pdf).unwrap();
+        let mut saved = Settings::load();
+        assert_eq!(setup_booklet(&a.school, &mut saved, &ctx).0.unwrap().path, cached);
+        a.school.profile = "exam".into();
+        assert!(!a.school.can_choose_booklet());
+        a.school.profile = "auto".into();
+        a.school.booklet = Some(home.join("school.pdf"));
+        assert!(!a.school.can_choose_booklet());
+        a.set_dark(&ctx, true);
+        let _ = EduPythonApp::new(&cc, None, Some(home.join("missing.ini")), None);
+        assert_eq!(ctx.theme(), egui::Theme::Dark);
     }
 }

@@ -397,12 +397,12 @@ fn print_linux(pdf: &[u8], title: &str) -> Result<bool, String> {
     let dir = std::env::temp_dir().join("EduPython");
     // A new file each time: the viewer may still have the last one open.
     let path = dir.join(format!("{title}_{}.pdf", chrono::Local::now().format("%H%M%S")));
-    std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, pdf)).map_err(|e| format!("Could not create the PDF: {e}"))?;
+    std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, pdf)).map_err(|e| crate::lang::tr!("Could not create the PDF: {e}", "Impossible de créer le PDF. {e}"))?;
     std::process::Command::new("xdg-open")
         .arg(&path)
         .spawn()
         .map(|_| true)
-        .map_err(|e| format!("Could not open the PDF viewer ({e}). Use File > Export as PDF instead."))
+        .map_err(|e| crate::lang::tr!("Could not open the PDF viewer ({e}). Use File > Export as PDF instead.", "Impossible d’ouvrir le lecteur PDF ({e}). Utilise Fichier > Exporter en PDF."))
 }
 
 /// macOS: let PDFKit print our PDF with the standard print panel.
@@ -414,14 +414,14 @@ fn print_macos(pdf: &[u8], title: &str) -> Result<bool, String> {
     use objc2_foundation::{NSData, NSString};
     use objc2_pdf_kit::{PDFDocument, PDFPrintScalingMode};
 
-    let mtm = MainThreadMarker::new().ok_or("Printing must start from the main window.")?;
+    let mtm = MainThreadMarker::new().ok_or(crate::lang::t("Printing must start from the main window."))?;
     let data = NSData::with_bytes(pdf);
     // SAFETY: `data` is a valid PDF that we just created.
-    let doc = unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &data) }.ok_or("Could not prepare the pages.")?;
+    let doc = unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &data) }.ok_or(crate::lang::t("Could not prepare the pages."))?;
     let print_info = NSPrintInfo::sharedPrintInfo();
     // SAFETY: called on the main thread with a valid print info.
     let op = unsafe { doc.printOperationForPrintInfo_scalingMode_autoRotate(Some(&print_info), PDFPrintScalingMode::PageScaleDownToFit, true, mtm) }
-        .ok_or("Could not start printing.")?;
+        .ok_or(crate::lang::t("Could not start printing."))?;
     op.setJobTitle(Some(&NSString::from_str(title)));
     op.setShowsPrintPanel(true);
     op.setShowsProgressPanel(true);

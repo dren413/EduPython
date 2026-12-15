@@ -87,11 +87,11 @@ pub enum Source {
 impl Source {
     pub fn label(self) -> &'static str {
         match self {
-            Source::School => "set by your school",
-            Source::Bundled => "bundled",
-            Source::Custom => "chosen by you",
-            Source::Auto => "found automatically",
-            Source::NotFound => "not found",
+            Source::School => crate::lang::t("set by your school"),
+            Source::Bundled => crate::lang::t("bundled"),
+            Source::Custom => crate::lang::t("chosen by you"),
+            Source::Auto => crate::lang::t("found automatically"),
+            Source::NotFound => crate::lang::t("not found"),
         }
     }
 }
@@ -118,7 +118,7 @@ impl PythonInfo {
     pub fn packages_summary(&self) -> String {
         self.packages
             .iter()
-            .map(|(p, ok)| format!("{p}: {}", if *ok { "installed" } else { "not installed" }))
+            .map(|(p, ok)| format!("{p}: {}", if *ok { crate::lang::t("installed") } else { crate::lang::t("not installed") }))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -271,7 +271,7 @@ pub fn detect(cfg: &SchoolConfig, custom: Option<&str>) -> PythonInfo {
                         found = Some((c, Source::Bundled, v));
                         break;
                     }
-                    bundled_error = Some(format!("{} does not start (blocked by antivirus?)", c.display()));
+                    bundled_error = Some(crate::lang::tr!("{} does not start (blocked by antivirus?)", "{} ne démarre pas. Vérifie l’antivirus.", c.display()));
                 }
             }
             Err(e) => bundled_error = Some(e),
@@ -313,7 +313,7 @@ pub fn syntax_check(exec: &PythonExec, text: &str) -> Result<(), String> {
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         let reason = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("No code changed. Check the Python syntax. {}", reason.lines().last().unwrap_or("")));
+        return Err(crate::lang::tr!("No code changed. Check the Python syntax. {}", "Le code reste inchangé. Vérifie la syntaxe Python. {}", reason.lines().last().unwrap_or("")));
     }
     result.map_err(|e| e.to_string())
 }
@@ -321,13 +321,15 @@ pub fn syntax_check(exec: &PythonExec, text: &str) -> Result<(), String> {
 /// Check a user-entered interpreter path.
 pub fn validate(command: &str) -> Result<String, String> {
     probe(&PythonExec::new(command.trim()))
-        .ok_or_else(|| format!("'{}' is not a working Python 3 interpreter.", command.trim()))
+        .ok_or_else(|| crate::lang::tr!("'{}' is not a working Python 3 interpreter.", "« {} » ne fonctionne pas comme interpréteur Python 3.", command.trim()))
 }
 
 /// Detect in the background so the window opens instantly.
 pub fn detect_async(cfg: SchoolConfig, custom: Option<String>, ctx: eframe::egui::Context) -> Receiver<PythonInfo> {
     let (tx, rx) = channel();
+    let french = crate::lang::french();
     thread::spawn(move || {
+        crate::lang::set_french(french);
         let info = detect(&cfg, custom.as_deref());
         let _ = tx.send(info);
         ctx.request_repaint();
@@ -433,7 +435,7 @@ impl Runner {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
-        let mut child = cmd.spawn().map_err(|e| format!("Could not start Python ({}): {e}", exec.display()))?;
+        let mut child = cmd.spawn().map_err(|e| crate::lang::tr!("Could not start Python ({}): {e}", "Impossible de démarrer Python ({}). {e}", exec.display()))?;
 
         #[cfg(windows)]
         let job = windows_job(&child);

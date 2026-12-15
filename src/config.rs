@@ -95,6 +95,13 @@ impl Default for SchoolConfig {
 }
 
 impl SchoolConfig {
+    /// A downloaded or personally chosen PDF can be replaced. An explicit
+    /// school or command-line selection stays in effect, even when offline.
+    pub fn can_choose_booklet(&self) -> bool {
+        self.setup_error.is_none() && self.booklet_error.is_none() && self.booklet.is_none()
+            && self.profile != "exam" && self.booklet_sha256.is_empty()
+    }
+
     /// Find and load the configuration for this computer. `explicit` is the
     /// ini given with `--config` on the command line (tried first).
     pub fn load(explicit: Option<&Path>) -> Self {

@@ -28,6 +28,8 @@ pub struct Settings {
     pub recent_files: Vec<String>,
     /// A booklet PDF the pupil chose (used when the school installed none).
     pub booklet_file: Option<String>,
+    /// A separate selection for a school configuration without a fixed PDF.
+    pub school_booklet: Option<(PathBuf, String)>,
     /// Folder the user chose for new projects (`None`: the one from the ini).
     pub projects_folder: Option<String>,
     /// Folder the user chose for new Python files (`None`: the projects folder).
@@ -74,6 +76,7 @@ impl Default for Settings {
             recent_projects: Vec::new(),
             recent_files: Vec::new(),
             booklet_file: None,
+            school_booklet: None,
             projects_folder: None,
             files_folder: None,
         }

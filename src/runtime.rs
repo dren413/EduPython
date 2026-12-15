@@ -83,11 +83,11 @@ fn unpack_embedded() -> Result<PathBuf, String> {
     let tmp = base.join(format!("unpacking-{}", std::process::id()));
     let result = (|| {
         let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).map_err(|e| format!("could not create {}: {e}", tmp.display()))?;
-        let mut archive = zip::ZipArchive::new(Cursor::new(ZIP)).map_err(|e| format!("damaged archive: {e}"))?;
-        archive.extract(&tmp).map_err(|e| format!("could not unpack into {}: {e}", base.display()))?;
+        std::fs::create_dir_all(&tmp).map_err(|e| crate::lang::tr!("could not create {}: {e}", "Impossible de créer {}. {e}", tmp.display()))?;
+        let mut archive = zip::ZipArchive::new(Cursor::new(ZIP)).map_err(|e| crate::lang::tr!("damaged archive: {e}", "Archive endommagée. {e}"))?;
+        archive.extract(&tmp).map_err(|e| crate::lang::tr!("could not unpack into {}: {e}", "Impossible d’extraire les fichiers dans {}. {e}", base.display()))?;
         if !tmp.join(exe.strip_prefix(&dir).unwrap()).is_file() {
-            return Err("The bundled interpreter is missing.".into());
+            return Err(crate::lang::t("The bundled interpreter is missing.").into());
         }
         // Publish the marker and executable together, even across concurrent starts.
         std::fs::write(tmp.join(".complete"), b"ok").map_err(|e| e.to_string())?;
@@ -109,10 +109,10 @@ fn unpack_embedded() -> Result<PathBuf, String> {
             }
         }
         if let Some(e) = last_err {
-            return Err(format!("could not move the unpacked files into place (blocked by antivirus?): {e}"));
+            return Err(crate::lang::tr!("could not move the unpacked files into place (blocked by antivirus?): {e}", "Impossible de déplacer les fichiers extraits. Vérifie l’antivirus. {e}"));
         }
         if !exe.exists() {
-            return Err(format!("{} is missing after unpacking (removed by antivirus?)", exe.display()));
+            return Err(crate::lang::tr!("{} is missing after unpacking (removed by antivirus?)", "{} est introuvable après extraction. Vérifie l’antivirus.", exe.display()));
         }
         Ok(())
     })();
@@ -137,18 +137,25 @@ pub fn booklet_dir() -> Option<PathBuf> {
     Some(dirs::data_local_dir()?.join("EduPython").join("booklet"))
 }
 
-/// Copy a PDF the pupil chose (or dropped on the booklet panel) into the
-/// app-data folder, so it keeps working when the original is moved or deleted.
-pub fn adopt_booklet(src: &std::path::Path) -> Result<PathBuf, String> {
-    if !is_pdf(src) {
-        return Err("This file is not a PDF.".into());
-    }
-    let dir = booklet_dir().ok_or("No app-data folder")?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let name = src.file_name().ok_or("No file name")?;
+/// Keep personal PDFs separate so a pending download of "Python reference.pdf"
+/// cannot overwrite a dropped booklet with the same name.
+pub fn adopt_booklet(src: &std::path::Path, managed: bool) -> Result<PathBuf, String> {
+    let dir = booklet_dir().ok_or(crate::lang::t("No app-data folder"))?.join(if managed { "school" } else { "personal" });
+    copy_booklet(src, &dir)
+}
+
+fn copy_booklet(src: &std::path::Path, dir: &std::path::Path) -> Result<PathBuf, String> {
+    use hayro::hayro_syntax::Pdf;
+    let bytes = std::fs::read(src).map_err(|e| e.to_string())?;
+    let pdf = std::panic::catch_unwind(|| {
+        if !bytes.starts_with(b"%PDF-") { return None; }
+        Pdf::new(bytes).ok().filter(|pdf| !pdf.pages().is_empty())
+    }).ok().flatten().ok_or_else(|| crate::lang::t("Choose a readable PDF with at least one page.").to_owned())?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let name = src.file_name().ok_or(crate::lang::t("No file name"))?;
     let dest = dir.join(name);
     if src != dest {
-        std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
+        crate::project::atomic_write(&dest, pdf.data().as_ref()).map_err(|e| e.to_string())?;
     }
     Ok(dest)
 }
@@ -176,8 +183,8 @@ pub fn download_booklet(ctx: eframe::egui::Context) -> std::sync::mpsc::Receiver
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let result = (|| {
-            let path = booklet_cache().ok_or("No app-data folder")?;
-            let dir = path.parent().ok_or("No app-data folder")?;
+            let path = booklet_cache().ok_or(crate::lang::t("No app-data folder"))?;
+            let dir = path.parent().ok_or(crate::lang::t("No app-data folder"))?;
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             let tmp = dir.join(format!(".download-{}.tmp", std::process::id()));
             // The main site first, then the mirror.

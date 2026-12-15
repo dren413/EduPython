@@ -90,9 +90,10 @@ fn spawn_worker(path: PathBuf, ctx: egui::Context) -> (Shared, Receiver<Msg>) {
     let shared: Shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
     let (tx, rx) = channel();
     let queue = Arc::clone(&shared);
+    let french = crate::lang::french();
     thread::Builder::new()
         .name("booklet".into())
-        .spawn(move || worker(path, ctx, queue, tx))
+        .spawn(move || { crate::lang::set_french(french); worker(path, ctx, queue, tx) })
         .expect("could not start the booklet thread");
     (shared, rx)
 }
@@ -103,15 +104,15 @@ fn worker(path: PathBuf, ctx: egui::Context, queue: Shared, tx: Sender<Msg>) {
         ctx.request_repaint();
     };
     let pdf = match std::fs::read(&path) {
-        Err(e) => return send(Msg::Failed(format!("Could not read {}: {e}", path.display()))),
+        Err(e) => return send(Msg::Failed(crate::lang::tr!("Could not read {}: {e}", "Impossible de lire {}. {e}", path.display()))),
         Ok(bytes) => match Pdf::new(bytes) {
-            Err(e) => return send(Msg::Failed(format!("Could not open the PDF: {e:?}"))),
+            Err(e) => return send(Msg::Failed(crate::lang::tr!("Could not open the PDF: {e:?}", "Impossible d’ouvrir le PDF. {e:?}"))),
             Ok(pdf) => pdf,
         },
     };
     let sizes: Vec<(f32, f32)> = pdf.pages().iter().map(|p| p.render_dimensions()).collect();
     if sizes.is_empty() {
-        return send(Msg::Failed("The PDF has no pages.".into()));
+        return send(Msg::Failed(crate::lang::t("The PDF has no pages.").into()));
     }
     send(Msg::Loaded(sizes.clone()));
     let links = std::panic::catch_unwind(AssertUnwindSafe(|| extract_links(&pdf))).unwrap_or_default();
@@ -828,7 +829,7 @@ impl Booklet {
             _ => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Opening the booklet…");
+                    ui.label(crate::lang::t("Opening the booklet…"));
                 });
                 return;
             }
@@ -941,7 +942,7 @@ impl Booklet {
             if let Some(l) = hovered_link {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 let tip = match &l.target {
-                    LinkTarget::Page(p, _) => format!("Go to page {}", p + 1),
+                    LinkTarget::Page(p, _) => crate::lang::tr!("Go to page {}", "Aller à la page {}", p + 1),
                     LinkTarget::Uri(u) => u.clone(),
                 };
                 egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), resp.id.with("link_tip"), egui::PopupAnchor::Pointer)
@@ -1012,7 +1013,7 @@ impl Booklet {
                         copy_now = sel.map(|(a, b)| selected_text(text, a, b));
                         ui.close();
                     }
-                    if ui.button("Select whole page").clicked() {
+                    if ui.button(crate::lang::t("Select whole page")).clicked() {
                         let page = page_now.min(count - 1);
                         *sel = Some(((page, 0), (page, text.get(page).map_or(0, |t| t.copy.len()))));
                         ui.close();
@@ -1111,12 +1112,12 @@ impl Booklet {
 
     fn toolbar(&mut self, ui: &mut Ui, count: usize) {
         ui.horizontal_wrapped(|ui| {
-            ui.strong(&self.title);
+            ui.strong(crate::lang::t(&self.title));
             if count == 0 {
                 return;
             }
             ui.separator();
-            if ui.add_enabled(self.page > 0, egui::Button::new("<")).on_hover_text("Previous page (Page Up)").clicked() {
+            if ui.add_enabled(self.page > 0, egui::Button::new("<")).on_hover_text(crate::lang::t("Previous page (Page Up)")).clicked() {
                 self.goto_page = Some(self.page - 1);
             }
             let resp = ui.add(
@@ -1132,19 +1133,19 @@ impl Booklet {
                 self.page_input.clear();
             }
             ui.label(format!("/ {count}"));
-            if ui.add_enabled(self.page + 1 < count, egui::Button::new(">")).on_hover_text("Next page (Page Down)").clicked() {
+            if ui.add_enabled(self.page + 1 < count, egui::Button::new(">")).on_hover_text(crate::lang::t("Next page (Page Down)")).clicked() {
                 self.goto_page = Some(self.page + 1);
             }
             ui.separator();
-            if ui.button("−").on_hover_text("Zoom out (Ctrl + mouse wheel, or pinch)").clicked() {
+            if ui.button("−").on_hover_text(crate::lang::t("Zoom out (Ctrl + mouse wheel, or pinch)")).clicked() {
                 self.zoom = (self.zoom / 1.2).max(MIN_ZOOM);
                 self.goto_page = Some(self.page);
             }
-            if ui.button(format!("{:.0}%", self.zoom * 100.0)).on_hover_text("Fit to width").clicked() {
+            if ui.button(format!("{:.0}%", self.zoom * 100.0)).on_hover_text(crate::lang::t("Fit to width")).clicked() {
                 self.zoom = 1.0;
                 self.goto_page = Some(self.page);
             }
-            if ui.button("+").on_hover_text("Zoom in (Ctrl + mouse wheel, or pinch)").clicked() {
+            if ui.button("+").on_hover_text(crate::lang::t("Zoom in (Ctrl + mouse wheel, or pinch)")).clicked() {
                 self.zoom = (self.zoom * 1.2).min(MAX_ZOOM);
                 self.goto_page = Some(self.page);
             }
@@ -1179,17 +1180,17 @@ impl Booklet {
                 if self.text.is_none() {
                     ui.spinner();
                 } else if n == 0 {
-                    ui.label(RichText::new("not found").color(Color32::from_rgb(220, 90, 70)));
+                    ui.label(RichText::new(crate::lang::t("not found")).color(Color32::from_rgb(220, 90, 70)));
                 } else {
                     ui.label(format!("{} / {n}", self.current_hit + 1));
                 }
-                if ui.add_enabled(n > 0, egui::Button::new("Prev")).on_hover_text("Previous match (Shift+Enter)").clicked() {
+                if ui.add_enabled(n > 0, egui::Button::new(crate::lang::t("Prev"))).on_hover_text(crate::lang::t("Previous match (Shift+Enter)")).clicked() {
                     step = -1;
                 }
-                if ui.add_enabled(n > 0, egui::Button::new(crate::lang::t("Next"))).on_hover_text("Next match (Enter)").clicked() {
+                if ui.add_enabled(n > 0, egui::Button::new(crate::lang::t("Next"))).on_hover_text(crate::lang::t("Next match (Enter)")).clicked() {
                     step = 1;
                 }
-                if ui.add(crate::icons::IconButton::new(crate::icons::Icon::Trash).small()).on_hover_text("Clear search").clicked() {
+                if ui.add(crate::icons::IconButton::new(crate::icons::Icon::Trash).small()).on_hover_text(crate::lang::t("Clear search")).clicked() {
                     self.query.clear();
                     self.hits.clear();
                 }

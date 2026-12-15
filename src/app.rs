@@ -27,6 +27,11 @@ use crate::uml::svg;
 use crate::uml::view::{UmlAction, UmlView};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const BOOKLET_LOCKED: &str = "The booklet is fixed by the current configuration.";
+
+fn is_booklet_path(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+}
 
 /// The app icon (also used for the window / Dock icon in `main.rs`).
 pub const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
@@ -130,8 +135,13 @@ fn setup_booklet(school: &SchoolConfig, settings: &mut Settings, ctx: &Context)
     settings.private_session = !school.remember_recent;
     if settings.private_session { settings.clear_history(); }
     if school.setup_error.is_some() || school.booklet_error.is_some() { return (None, None); }
+    let personal = if school.managed {
+        settings.school_booklet.as_ref().filter(|(config, _)| Some(config) == school.source.as_ref()).map(|(_, path)| path)
+    } else {
+        settings.booklet_file.as_ref()
+    };
     let chosen = school.booklet.clone().map(|p| (school.booklet_title.clone(), p))
-        .or_else(|| settings.booklet_file.as_ref().filter(|_| !school.managed).map(PathBuf::from)
+        .or_else(|| personal.filter(|_| school.can_choose_booklet()).map(PathBuf::from)
             .filter(|p| p.is_file()).map(|p| (p.file_stem().unwrap_or_default().to_string_lossy().to_string(),p)))
         .or_else(|| crate::runtime::cached_booklet().map(|p| (crate::runtime::BUNDLED_BOOKLET_TITLE.to_string(),p)));
     let download = (chosen.is_none() && school.allow_downloads).then(|| crate::runtime::download_booklet(ctx.clone()));
@@ -149,6 +159,7 @@ fn shortcut(m: Modifiers, k: Key) -> KeyboardShortcut {
 impl EduPythonApp {
     pub fn new(cc: &eframe::CreationContext<'_>, open_arg: Option<PathBuf>, config: Option<PathBuf>, booklet_arg: Option<PathBuf>) -> Self {
         let mut settings = Settings::load();
+        crate::lang::set_french(settings.french);
         let ctx = &cc.egui_ctx;
         crate::open_files::set_context(ctx);
         ctx.set_theme(if settings.dark { egui::Theme::Dark } else { egui::Theme::Light });
@@ -156,9 +167,10 @@ impl EduPythonApp {
         // Zoom (booklet, UML) with Ctrl + mouse wheel on every platform, and also
         // Cmd + wheel on a Mac. Trackpad pinch works everywhere.
         ctx.options_mut(|o| {
+            o.fallback_theme = egui::Theme::Light;
             o.input_options.zoom_modifier = Modifiers { ctrl: true, command: true, mac_cmd: true, ..Default::default() };
         });
-        ctx.global_style_mut(|s| {
+        ctx.all_styles_mut(|s| {
             s.spacing.button_padding = egui::vec2(8.0, 4.0);
         });
 
@@ -261,8 +273,8 @@ impl EduPythonApp {
         if project.legacy {
             self.console.push(
                 Kind::Hint,
-                "This project was made with an older version that had a visual tkinter designer.\n\
-                 gui.py is now shown as a normal file – the visual GUI designer no longer exists.\n",
+                if crate::lang::french() { "Ce projet utilise une ancienne version avec un éditeur graphique tkinter. Le fichier gui.py s’ouvre désormais comme un fichier Python ordinaire.\n" } else { "This project was made with an older version that had a visual tkinter designer.\n\
+                 gui.py is now shown as a normal file – the visual GUI designer no longer exists.\n" },
             );
         }
         self.prefer_booklet = false;
@@ -299,12 +311,11 @@ impl EduPythonApp {
         }
     }
 
-    /// Python files dropped on the window open in tabs (in the open project,
-    /// or on their own) and are edited where they are.
+    /// Handle drops independently of which panels are visible. Open Python
+    /// files first since that can switch layouts and reset panel preferences.
     fn handle_dropped_files(&mut self, ctx: &Context) {
-        let mut dropped: Vec<PathBuf> = ctx.input(|i| {
-            i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| crate::project::is_python_file(p)).collect()
-        });
+        let files = ctx.input(|i| i.raw.dropped_files.clone());
+        let mut dropped: Vec<_> = files.iter().map(|f| f.path()).filter(|p| crate::project::is_python_file(p)).map(Path::to_path_buf).collect();
         // … and files from "Open with EduPython" (a missing one gives a message).
         dropped.extend(crate::open_files::take());
         let mut errors = Vec::new();
@@ -325,6 +336,14 @@ impl EduPythonApp {
             }
             self.uml_stale = true;
         }
+        let mut pdfs = files.iter().map(|f| f.path()).filter(|p| is_booklet_path(p));
+        if let Some(path) = pdfs.next() {
+            if pdfs.next().is_some() {
+                errors.push(t("Drop one booklet PDF at a time.").to_owned());
+            } else if let Err(e) = self.adopt_booklet(path) {
+                errors.push(e);
+            }
+        }
         if !errors.is_empty() {
             self.dialog = Some(Dialog::Message(errors.join("\n")));
         }
@@ -332,7 +351,7 @@ impl EduPythonApp {
 
     /// Choose Python files; they open in tabs like dropped ones.
     fn open_file_dialog(&mut self) {
-        let mut d = rfd::FileDialog::new().set_title("Open Python files").add_filter("Python", &["py"]);
+        let mut d = rfd::FileDialog::new().set_title(t("Open Python files")).add_filter("Python", &["py"]);
         let dir = self.project.as_ref().map(|p| p.dir.clone()).or_else(|| self.projects_folder());
         if let Some(dir) = dir.filter(|d| d.is_dir()) {
             d = d.set_directory(dir);
@@ -340,21 +359,24 @@ impl EduPythonApp {
         crate::open_files::push(d.pick_files().unwrap_or_default());
     }
 
-    /// "Drop to open" while Python files are dragged over the window.
     fn drop_hint(&self, ctx: &Context) {
-        let python = ctx.input(|i| {
-            i.raw.hovered_files.iter().filter_map(|f| f.path.as_ref()).any(|p| crate::project::is_python_file(p))
+        if self.dialog.is_some() { return; }
+        let hint = ctx.input(|i| {
+            let mut paths = i.raw.hovered_files.iter().filter_map(|f| f.path.as_deref());
+            if paths.clone().any(is_booklet_path) {
+                Some(if self.school.can_choose_booklet() { t("Drop to open this PDF as the booklet") } else { t(BOOKLET_LOCKED) })
+            } else {
+                paths.any(crate::project::is_python_file).then(|| t("Drop to open the Python file in a new tab"))
+            }
         });
-        if !python {
-            return;
-        }
+        let Some(hint) = hint else { return };
         egui::Area::new(Id::unique("drop_hint"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).inner_margin(24).show(ui, |ui| {
-                    ui.label(RichText::new("Drop to open the Python file in a new tab").size(18.0).strong());
+                    ui.label(RichText::new(hint).size(18.0).strong());
                 });
             });
     }
@@ -431,7 +453,7 @@ impl EduPythonApp {
         } else {
             self.settings.forget_recent(file);
             self.settings.save();
-            self.dialog = Some(Dialog::Message("File unavailable. Reconnect the drive and open it again.".into()));
+            self.dialog = Some(Dialog::Message(t("File unavailable. Reconnect the drive and open it again.").into()));
         }
     }
 
@@ -464,7 +486,7 @@ impl EduPythonApp {
             }
             Pending::OpenProject(dir) => {
                 let dir = dir.or_else(|| {
-                    let mut d = rfd::FileDialog::new().set_title("Open a project folder");
+                    let mut d = rfd::FileDialog::new().set_title(t("Open a project folder"));
                     if let Some(f) = self.projects_folder().filter(|f| f.is_dir()) {
                         d = d.set_directory(f);
                     }
@@ -508,26 +530,25 @@ impl EduPythonApp {
 
     fn python_ready(&mut self) -> Option<PythonInfo> {
         if let Some(msg) = self.school.setup_error.clone() {
-            self.error(msg);
+            self.error(t(&msg));
             return None;
         }
         match &self.python {
             None => {
                 self.info(if self.preparing_python {
-                    "Still preparing Python… try again in a moment."
+                    t("Still preparing Python… try again in a moment.")
                 } else {
-                    "Still looking for Python… try again in a moment."
+                    t("Still looking for Python… try again in a moment.")
                 });
                 None
             }
             Some(info) if info.source == Source::NotFound => {
                 if self.school.allow_change {
                     self.error(
-                        "No Python 3 interpreter was found. Install Python from python.org, \
-                         or choose one in File > Python Interpreter…",
+                        t("No Python 3 interpreter was found. Install Python from python.org, or choose one in File > Python Interpreter…"),
                     );
                 } else {
-                    self.error("No Python 3 interpreter was found. Please tell your teacher.");
+                    self.error(t("No Python 3 interpreter was found. Please tell your teacher."));
                 }
                 None
             }
@@ -581,7 +602,7 @@ impl EduPythonApp {
         let Some(info) = self.python_ready() else { return };
         let dir = self.project.as_ref().map(|p| p.dir.clone()).unwrap_or_else(std::env::temp_dir);
         self.console.clear();
-        self.info(format!("Installing pygame-ce for {} …", info.exec.display()));
+        self.info(crate::lang::tr!("Installing pygame-ce for {} …", "Installation de pygame-ce pour {}…", info.exec.display()));
         match Runner::start(&info.exec, &dir, &["-m", "pip", "install", "--upgrade", "pygame-ce"], ctx) {
             Ok(r) => {
                 self.runner = Some(r);
@@ -605,12 +626,12 @@ impl EduPythonApp {
         let script = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| p.dir.clone());
         let name = crate::build_exe::program_name(&path);
-        let Some(dest) = rfd::FileDialog::new().set_title("Save the program as").set_directory(&dir).set_file_name(&name).save_file()
+        let Some(dest) = rfd::FileDialog::new().set_title(t("Save the program as")).set_directory(&dir).set_file_name(&name).save_file()
         else {
             return;
         };
         if dest.extension().is_some_and(|x| x.eq_ignore_ascii_case("py")) || p.index_of_path(&dest).is_some() {
-            self.error("Choose a destination outside the source files.");
+            self.error(t("Choose a destination outside the source files."));
             return;
         }
         let work = crate::build_exe::work_dir();
@@ -623,10 +644,10 @@ impl EduPythonApp {
         self.console.clear();
         self.stderr_buf.clear();
         self.error_marker = None;
-        self.console.push(Kind::Info, &format!("Building {name} from {script} with Nuitka…\n"));
+        self.console.push(Kind::Info, &crate::lang::tr!("Building {name} from {script} with Nuitka…\n", "Compilation de {name} à partir de {script} avec Nuitka…\n"));
         self.console.push(
             Kind::Info,
-            "This takes a few minutes. The first time, Nuitka may also download a C compiler (about 150 MB).\n",
+            t("This takes a few minutes. The first time, Nuitka may also download a C compiler (about 150 MB).\n"),
         );
         match Runner::start(&info.exec, &dir, &args, ctx) {
             Ok(r) => {
@@ -647,25 +668,25 @@ impl EduPythonApp {
                 let python = self.python.as_ref().map(|p| p.exec.display()).unwrap_or_else(|| "python".into());
                 self.console.push(
                     Kind::Hint,
-                    &format!(
+                    &crate::lang::tr!(
                         "Nuitka is not installed in this Python. The built-in Python of EduPython has it; \
-                         otherwise install it with:\n    \"{python}\" -m pip install \"nuitka[onefile]\"\n"
+                         otherwise install it with:\n    \"{python}\" -m pip install \"nuitka[onefile]\"\n", "Nuitka est absent de cet interpréteur. Utilise Python intégré ou installe Nuitka avec la commande suivante.\n    \"{python}\" -m pip install \"nuitka[onefile]\"\n"
                     ),
                 );
             }
-            self.error(if code.is_some() { "── Building the program failed (see the messages above) ──" } else { "── Build stopped ──" });
+            self.error(if code.is_some() { t("── Building the program failed (see the messages above) ──") } else { t("── Build stopped ──") });
             self.status.clear();
             return;
         }
         match crate::build_exe::finish(&job.work, &job.name, &job.dest) {
             Ok(()) => {
                 let secs = job.started.elapsed().as_secs();
-                self.info(format!("── Saved {} (in {}:{:02}) ──", job.dest.display(), secs / 60, secs % 60));
+                self.info(crate::lang::tr!("── Saved {} (in {}:{:02}) ──", "── {} enregistré (en {}:{:02}) ──", job.dest.display(), secs / 60, secs % 60));
                 self.console.push(
                     Kind::Hint,
-                    "Files the program opens itself (images, sounds, .txt) must be next to it, as they were next to the .py file.\n",
+                    t("Files the program opens itself (images, sounds, .txt) must be next to it, as they were next to the .py file.\n"),
                 );
-                self.status = format!("Program saved: {}", job.dest.display());
+                self.status = crate::lang::tr!("Program saved: {}", "Programme enregistré dans {}", job.dest.display());
                 crate::build_exe::reveal(&job.dest);
             }
             Err(e) => {
@@ -680,7 +701,7 @@ impl EduPythonApp {
             if r.is_running() {
                 r.kill();
                 self.console.end_line();
-                self.console.push(Kind::Info, "Stopped\n");
+                self.console.push(Kind::Info, t("Stopped\n"));
             }
         }
     }
@@ -711,8 +732,8 @@ impl EduPythonApp {
                         if s.contains("Backend C compiler:") {
                             self.console.push(
                                 Kind::Hint,
-                                "Now the C code is compiled. This is the longest step and Nuitka shows no progress \
-                                 meanwhile: the first time on a PC it can take 10 minutes or more.\n",
+                                if crate::lang::french() { "Compilation du code C en cours. Cette étape sans indicateur de progression peut prendre plus de dix minutes la première fois.\n" } else { "Now the C code is compiled. This is the longest step and Nuitka shows no progress \
+                                 meanwhile: the first time on a PC it can take 10 minutes or more.\n" },
                             );
                         }
                     } else {
@@ -729,7 +750,7 @@ impl EduPythonApp {
 
     fn after_exit(&mut self, code: Option<i32>, ctx: &Context) {
         if self.run_kind == RunKind::PipInstall {
-            self.info("Checking Python again…");
+            self.info(t("Checking Python again…"));
             self.redetect_python(ctx);
             return;
         }
@@ -748,7 +769,7 @@ impl EduPythonApp {
         }
         if let Some((file, line)) = &marker {
             let msg = self.stderr_buf.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
-            self.console.push(Kind::Hint, &format!("{} {file}, {} {line}: {msg}\n",t("Problem in"),t("line")));
+            self.console.push(Kind::Hint, &format!("{} {file}, {} {line}: {}\n", t("Problem in"), t("line"), crate::lang::python_message(&msg)));
             if let Some(hint) = crate::lang::hint(&msg) {
                 self.console.push(Kind::Hint, &format!("{hint}\n"));
             }
@@ -760,16 +781,16 @@ impl EduPythonApp {
         }
         if let Some(module) = missing_module(&self.stderr_buf) {
             let tip = if module == "pygame" && self.school.allow_install {
-                "Tip: pygame is not installed. Click the Python version in the toolbar to install it.\n".to_string()
+                t("Tip: pygame is not installed. Click the Python version in the toolbar to install it.\n").to_string()
             } else {
-                format!("Tip: the package '{module}' is not installed on this computer. Ask your teacher.\n")
+                crate::lang::tr!("Tip: the package '{module}' is not installed on this computer. Ask your teacher.\n", "Le module « {module} » est introuvable sur cet ordinateur. Demande à ton professeur.\n")
             };
             self.console.push(Kind::Hint, &tip);
         }
         self.error_marker = marker;
         match code {
             Some(0) => self.info(t("── Program finished ──")),
-            Some(c) => self.info(format!("── Program finished with exit code {c} ──")),
+            Some(c) => self.info(crate::lang::tr!("── Program finished with exit code {c} ──", "── Programme terminé avec le code de sortie {c} ──")),
             None => {}
         }
     }
@@ -799,16 +820,16 @@ impl EduPythonApp {
         class: &str,
         f: impl FnOnce(&str, usize) -> Option<(String, usize)>,
     ) -> Result<(), String> {
-        let c = self.find_class(class).ok_or_else(|| format!("Class {class} not found."))?;
-        let p = self.project.as_mut().ok_or("No project")?;
+        let c = self.find_class(class).ok_or_else(|| crate::lang::tr!("Class {class} not found.", "Classe {class} introuvable."))?;
+        let p = self.project.as_mut().ok_or(t("No project"))?;
         let idx = if let Some(i) = p.index_of(&c.file) { i } else {
-            if !self.check_files(&[], true) { return Err("Review the project changes first.".into()); }
+            if !self.check_files(&[], true) { return Err(t("Review the project changes first.").into()); }
             self.project.as_mut().unwrap().member_index(&c.file)?
         };
-        if !self.check_files(&[idx], false) { return Err("Review the file changes first.".into()); }
+        if !self.check_files(&[idx], false) { return Err(t("Review the file changes first.").into()); }
         let p = self.project.as_mut().unwrap();
-        let (text, line) = f(&p.files[idx].text, c.line).ok_or("Could not find the class in the code.")?;
-        let info = self.python.as_ref().filter(|i| i.source != Source::NotFound).ok_or("Python must be ready to check the proposed changes.")?;
+        let (text, line) = f(&p.files[idx].text, c.line).ok_or(t("Could not find the class in the code."))?;
+        let info = self.python.as_ref().filter(|i| i.source != Source::NotFound).ok_or(t("Python must be ready to check the proposed changes."))?;
         python::syntax_check(&info.exec, &text)?;
         p.files[idx].text = text;
         self.active = idx;
@@ -819,19 +840,19 @@ impl EduPythonApp {
 
     fn add_class(&mut self, name: &str, own_file: bool, add_import: bool) -> Result<(), String> {
         if !codegen::is_valid_identifier(name) {
-            return Err("The class name must be a valid Python name (letters, digits, _).".into());
+            return Err(t("The class name must be a valid Python name (letters, digits, _).").into());
         }
         if self.find_class(name).is_some() {
-            return Err(format!("A class called {name} already exists."));
+            return Err(crate::lang::tr!("A class called {name} already exists.", "Une classe nommée {name} existe déjà."));
         }
-        let p = self.project.as_mut().ok_or("No project")?;
+        let p = self.project.as_mut().ok_or(t("No project"))?;
         let origin = if p.loose || p.files[self.active].external.is_some() {
             self.active
         } else if own_file && add_import {
             let main = p.main_file.clone();
             p.member_index(&main)?
         } else { self.active };
-        let dir = p.path_of(origin).parent().ok_or("No folder")?.to_owned();
+        let dir = p.path_of(origin).parent().ok_or(t("No folder"))?.to_owned();
         let file = python_file_name(&name.to_lowercase());
         let path = if own_file { dir.join(file?) } else { p.path_of(origin) };
         let idx = match p.index_of_path(&path) {
@@ -840,14 +861,14 @@ impl EduPythonApp {
             None => None,
         };
         let indices = [origin, idx.unwrap_or(origin)];
-        if !self.check_files(&indices, false) { return Err("Review the file changes first.".into()); }
+        if !self.check_files(&indices, false) { return Err(t("Review the file changes first.").into()); }
         let p = self.project.as_mut().unwrap();
         let src = idx.map(|i| p.files[i].text.as_str()).unwrap_or("");
         if parse_project([("target.py",src)]).iter().any(|c|c.name == name) {
-            return Err(format!("This file already contains {name}."));
+            return Err(crate::lang::tr!("This file already contains {name}.", "Ce fichier contient déjà {name}."));
         }
         let (text, line) = codegen::add_class(src, name, None);
-        let info = self.python.as_ref().filter(|i| i.source != Source::NotFound).ok_or("Python must be ready to check the proposed changes.")?;
+        let info = self.python.as_ref().filter(|i| i.source != Source::NotFound).ok_or(t("Python must be ready to check the proposed changes."))?;
         python::syntax_check(&info.exec, &text)?;
         let import = format!("from {} import {name}", name.to_lowercase());
         let target = &p.files[origin].text;
@@ -931,17 +952,35 @@ impl EduPythonApp {
 
     /// Show a PDF the pupil chose or dropped: copied to the app-data folder
     /// (so it also works offline and when the original is deleted) and remembered.
-    fn adopt_booklet(&mut self, src: &Path) {
-        match crate::runtime::adopt_booklet(src) {
-            Ok(path) => {
-                let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                self.settings.booklet_file = Some(path.to_string_lossy().into_owned());
-                self.settings.booklet_page = 0;
-                self.settings.save();
-                self.booklet = Some(Booklet::new(path, title, 0));
-                self.booklet_error = None;
+    fn adopt_booklet(&mut self, src: &Path) -> Result<(), String> {
+        if !self.school.can_choose_booklet() {
+            return Err(t(BOOKLET_LOCKED).to_owned());
+        }
+        let path = crate::runtime::adopt_booklet(src, self.school.managed)?;
+        let title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let saved = path.to_string_lossy().into_owned();
+        if self.school.managed {
+            self.settings.school_booklet = self.school.source.clone().map(|config| (config, saved));
+        } else {
+            self.settings.booklet_file = Some(saved);
+        }
+        self.settings.booklet_page = 0;
+        self.booklet = Some(Booklet::new(path, title, 0));
+        self.booklet_error = None;
+        self.booklet_rx = None;
+        self.set_panel(true, true);
+        Ok(())
+    }
+
+    fn choose_booklet(&mut self) {
+        let mut picker = rfd::FileDialog::new().set_title(t("Open booklet PDF…")).add_filter("PDF", &["pdf"]);
+        if let Some(d) = dirs::download_dir() {
+            picker = picker.set_directory(d);
+        }
+        if let Some(path) = picker.pick_file() {
+            if let Err(e) = self.adopt_booklet(&path) {
+                self.dialog = Some(Dialog::Message(e));
             }
-            Err(e) => self.booklet_error = Some(e),
         }
     }
 
@@ -949,23 +988,17 @@ impl EduPythonApp {
     /// PDF, and (folded) how IT installs it for everybody.
     fn missing_booklet(&mut self, ui: &mut Ui) {
         if let Some(e) = self.school.setup_error.as_ref().or(self.school.booklet_error.as_ref()) {
-            ui.label(e);
+            ui.label(t(e));
             if ui.button(t("Retry school setup")).clicked() { self.retry_setup(ui.ctx()); }
             return;
         }
-        // A PDF dropped anywhere on the window while this panel is open.
-        let dropped = ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))));
-        if let Some(p) = dropped {
-            self.adopt_booklet(&p);
-            return;
-        }
-        let dragging = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+        let dragging = ui.ctx().input(|i| i.raw.hovered_files.iter().any(|f| f.path.as_deref().is_some_and(is_booklet_path)));
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(12.0);
             ui.heading(t("No booklet yet"));
             ui.add_space(6.0);
-            ui.label("The booklet (Python reference, a PDF) is shown here. Add it once, EduPython keeps it.");
+            ui.label(t("The booklet (Python reference, a PDF) is shown here. Add it once, EduPython keeps it."));
             if self.booklet_rx.is_some() {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
@@ -975,14 +1008,14 @@ impl EduPythonApp {
             }
             if let Some(e) = &self.booklet_error {
                 ui.add_space(6.0);
-                ui.label(RichText::new(e.as_str()).color(ui.visuals().warn_fg_color));
+                ui.label(RichText::new(t(e.as_str())).color(ui.visuals().warn_fg_color));
             }
 
             ui.add_space(14.0);
-            ui.label(RichText::new("Online").strong());
+            ui.label(RichText::new(t("Online")).strong());
             if ui
                 .add_enabled(self.school.allow_downloads && self.booklet_rx.is_none(), egui::Button::new(t("Download the booklet")))
-                .on_hover_text("From edupython.lu (or gashi.lu if that does not answer)")
+                .on_hover_text(t("From edupython.lu (or gashi.lu if that does not answer)"))
                 .clicked()
             {
                 self.booklet_error = None;
@@ -990,7 +1023,7 @@ impl EduPythonApp {
             }
 
             ui.add_space(14.0);
-            ui.label(RichText::new("Offline: you already have the PDF").strong());
+            ui.label(RichText::new(t("Offline: you already have the PDF")).strong());
             let stroke_color = if dragging { ui.visuals().selection.stroke.color } else { ui.visuals().widgets.noninteractive.bg_stroke.color };
             let fill = if dragging { ui.visuals().selection.bg_fill.gamma_multiply(0.3) } else { Color32::TRANSPARENT };
             egui::Frame::new()
@@ -1003,43 +1036,37 @@ impl EduPythonApp {
                     ui.vertical_centered(|ui| {
                         ui.label(RichText::new(if dragging { t("Drop it here") } else { t("Drag the PDF here") }).size(16.0));
                         ui.add_space(6.0);
-                        ui.label(RichText::new("or").weak());
+                        ui.label(RichText::new(t("or")).weak());
                         ui.add_space(6.0);
                         if ui.button(t("Choose the PDF…")).clicked() {
-                            let mut picker = rfd::FileDialog::new().set_title("Choose the booklet (PDF)").add_filter("PDF", &["pdf"]);
-                            if let Some(d) = dirs::download_dir() {
-                                picker = picker.set_directory(d);
-                            }
-                            if let Some(path) = picker.pick_file() {
-                                self.adopt_booklet(&path);
-                            }
+                            self.choose_booklet();
                         }
                     });
                 });
-            ui.label(RichText::new("EduPython keeps a copy, so it also works offline.").weak());
+            ui.label(RichText::new(t("EduPython keeps a copy, so it also works offline.")).weak());
 
             ui.add_space(14.0);
-            egui::CollapsingHeader::new("For IT: install it for all users").default_open(false).show(ui, |ui| {
-                ui.label("Any one of these. EduPython checks them at start, so restart it afterwards.");
+            egui::CollapsingHeader::new(t("For IT: install it for all users")).default_open(false).show(ui, |ui| {
+                ui.label(t("Any one of these. EduPython checks them at start, so restart it afterwards."));
                 ui.add_space(6.0);
                 let folder = crate::config::program_folder().filter(|_| self.school.show_paths);
                 let store = crate::config::is_store_app();
                 ui.label(if store {
-                    format!("1. Put the PDF, named {}, in this folder (with {}, if any):", crate::config::DEFAULT_BOOKLET, crate::config::INI_NAME)
+                    crate::lang::tr!("1. Put the PDF, named {}, in this folder (with {}, if any):", "1. Placez le PDF nommé {} dans ce dossier avec {} si ce fichier existe.", crate::config::DEFAULT_BOOKLET, crate::config::INI_NAME)
                 } else {
-                    format!("1. Put the PDF, named {}, next to EduPython:", crate::config::DEFAULT_BOOKLET)
+                    crate::lang::tr!("1. Put the PDF, named {}, next to EduPython:", "1. Placez le PDF nommé {} à côté d’EduPython.", crate::config::DEFAULT_BOOKLET)
                 });
-                let where_ = folder.map(|f| f.display().to_string()).unwrap_or_else(|| "(the folder of EduPython)".into());
+                let where_ = folder.map(|f| f.display().to_string()).unwrap_or_else(|| t("(the folder of EduPython)").into());
                 ui.add(egui::Label::new(RichText::new(where_).monospace()).selectable(true));
                 ui.add_space(6.0);
                 ui.label(if store {
-                    format!("2. Or name it in {} (in that folder or given with --config):", crate::config::INI_NAME)
+                    crate::lang::tr!("2. Or name it in {} (in that folder or given with --config):", "2. Indiquez son nom dans {} (dans ce dossier ou via --config).", crate::config::INI_NAME)
                 } else {
-                    format!("2. Or name it in {} (next to EduPython or given with --config):", crate::config::INI_NAME)
+                    crate::lang::tr!("2. Or name it in {} (next to EduPython or given with --config):", "2. Indiquez son nom dans {} (à côté d’EduPython ou via --config).", crate::config::INI_NAME)
                 });
                 ui.add(egui::Label::new(RichText::new("[booklet]\nfile = Python reference.pdf\ntitle = Python Reference Guide").monospace()).selectable(true));
                 ui.add_space(6.0);
-                ui.label("3. Or give it in the shortcut (Target field):");
+                ui.label(t("3. Or give it in the shortcut (Target field):"));
                 let exe = if store { "edupython.exe" } else { "EduPython.exe" };
                 ui.add(
                     egui::Label::new(RichText::new(format!("{exe} --booklet \"\\\\server\\share\\Python reference.pdf\"")).monospace())
@@ -1053,7 +1080,7 @@ impl EduPythonApp {
         let Some(p) = self.project.as_ref() else { return };
         let svg = svg::export(&self.classes, &p.uml_positions);
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Export UML diagram")
+            .set_title(t("Export UML diagram"))
             .add_filter("SVG image", &["svg"])
             .set_directory(&p.dir)
             .set_file_name(format!("{}_uml.svg", p.name()))
@@ -1062,12 +1089,12 @@ impl EduPythonApp {
             return;
         };
         if !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("svg")) {
-            self.error("Choose an .svg file.");
+            self.error(t("Choose an .svg file."));
             return;
         }
         match crate::project::atomic_write(&path, svg.as_bytes()) {
-            Ok(()) => self.info(format!("UML diagram saved to {}", path.display())),
-            Err(e) => self.error(format!("Could not save the diagram: {e}")),
+            Ok(()) => self.info(crate::lang::tr!("UML diagram saved to {}", "Diagramme UML enregistré dans {}", path.display())),
+            Err(e) => self.error(crate::lang::tr!("Could not save the diagram: {e}", "Impossible d’enregistrer le diagramme. {e}")),
         }
     }
 
@@ -1141,6 +1168,10 @@ impl EduPythonApp {
                 }
                 if ui.add(egui::Button::new(t("Open Python File…")).shortcut_text(ctx.format_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::O)))).clicked() {
                     self.open_file_dialog();
+                }
+                if ui.add_enabled(self.school.can_choose_booklet(), egui::Button::new(t("Open booklet PDF…")))
+                    .on_disabled_hover_text(t(BOOKLET_LOCKED)).clicked() {
+                    self.choose_booklet();
                 }
                 ui.separator();
                 if ui.add(egui::Button::new(t("New Project…")).shortcut_text(ctx.format_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::N)))).clicked() {
@@ -1288,8 +1319,8 @@ impl EduPythonApp {
             if width > 1350.0 && let Some(name) = self.shown_name().filter(|name|name.chars().count()<22) {
                 ui.label(RichText::new(format!("— {name}")).weak());
             }
-            ui.separator();
-            let new = ui.add(IconButton::new(Icon::New).text(t("New"))).on_hover_text("New Python file or project");
+            if width > 1100.0 { ui.separator(); }
+            let new = ui.add(IconButton::new(Icon::New).text(t("New"))).on_hover_text(t("New Python file or project"));
             egui::Popup::menu(&new).show(|ui| {
                 if ui.button(t("Python File…")).clicked() {
                     self.new_python_file();
@@ -1298,7 +1329,7 @@ impl EduPythonApp {
                     self.request(Pending::NewProject);
                 }
             });
-            let open = ui.add(IconButton::new(Icon::Open).text(t("Open"))).on_hover_text("Open a project folder or a Python file");
+            let open = ui.add(IconButton::new(Icon::Open).text(t("Open"))).on_hover_text(t("Open a project folder or a Python file"));
             egui::Popup::menu(&open).show(|ui| {
                 if ui.button(t("Project…")).clicked() {
                     self.request(Pending::OpenProject(None));
@@ -1316,51 +1347,53 @@ impl EduPythonApp {
             let has = self.project.is_some();
             let open = self.project.as_ref().and_then(|p| p.files.get(self.active)).map(|f| f.name.clone()).unwrap_or_default();
             let run_btn = IconButton::new(Icon::Run).text(RichText::new(t("Run")).strong()).color(Color32::WHITE).fill(Color32::from_rgb(46, 160, 67));
-            if ui.add_enabled(has && !running, run_btn).on_hover_text(format!("Run {open}, the file open in the editor (F5)")).clicked() {
+            if ui.add_enabled(has && !running, run_btn).on_hover_text(crate::lang::tr!("Run {open}, the file open in the editor (F5)", "Exécuter {open}, le fichier ouvert dans l’éditeur (F5)")).clicked() {
                 self.run(&ctx);
             }
             let stop_btn = IconButton::new(Icon::Stop)
                 .text(t("Stop"))
                 .color(if running { Color32::WHITE } else { ui.visuals().weak_text_color() })
                 .fill(if running { Color32::from_rgb(200, 60, 60) } else { ui.visuals().widgets.inactive.weak_bg_fill });
-            if ui.add_enabled(running, stop_btn).on_hover_text("Stop the program (Shift+F5)").clicked() {
+            if ui.add_enabled(running, stop_btn).on_hover_text(t("Stop the program (Shift+F5)")).clicked() {
                 self.stop();
             }
             if let Some(p) = self.project.as_ref().filter(|p| !p.loose) {
-                let label = format!("{} {}", t("Run"), p.main_file);
-                if ui.add_enabled(!running, egui::Button::new(label)).on_hover_text("F6").clicked() {self.run_main(&ctx);}
+                let label = if width < 1000.0 || p.main_file.chars().count() > 25 { "F6".to_owned() } else { format!("{} {}", t("Run"), p.main_file) };
+                if ui.add_enabled(!running, egui::Button::new(label)).on_hover_text(format!("{} {} (F6)", t("Run"), p.main_file)).clicked() {self.run_main(&ctx);}
             }
             if running {
                 ui.spinner();
                 if let Some(job) = &self.build {
                     let secs = job.started.elapsed().as_secs();
-                    ui.label(format!("Building {}… {}:{:02}", job.name, secs / 60, secs % 60));
-                    ui.label(RichText::new("this takes several minutes").weak());
+                    ui.label(crate::lang::tr!("Building {}… {}:{:02}", "Compilation de {}… {}:{:02}", job.name, secs / 60, secs % 60));
+                    ui.label(RichText::new(t("this takes several minutes")).weak());
                 }
             }
 
-            ui.horizontal_wrapped(|ui| {
+            // Keep the display controls against the right edge. On a small
+            // screen give the group a full row instead of clipping it.
+            if ui.available_size_before_wrap().x < if has { 340.0 } else { 295.0 } {
+                ui.end_row();
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center).with_main_wrap(true), |ui| {
                 let dark = self.settings.dark;
-                if ui.add(IconButton::new(if dark { Icon::Sun } else { Icon::Moon })).on_hover_text("Light / dark mode").clicked() {
+                if ui.add(IconButton::new(if dark { Icon::Sun } else { Icon::Moon })).on_hover_text(t("Light / dark mode")).clicked() {
                     self.set_dark(&ctx, !dark);
                 }
                 let booklet_hint = match &self.booklet {
-                    Some(b) => format!("Show the booklet ({})", b.title),
-                    None => "No booklet found. Click to see how to get it.".to_string(),
+                    Some(b) => crate::lang::tr!("Show the booklet ({})", "Afficher le livret ({})", b.title),
+                    None => t("No booklet found. Click to see how to get it.").to_string(),
                 };
                 let (uml,booklet) = self.visible_panels(width);
                 if ui.add(egui::Button::selectable(booklet, t("Booklet"))).on_hover_text(booklet_hint).clicked() {
                     self.set_panel(true,!booklet);
                 }
-                if has && ui.selectable_label(uml, "UML").on_hover_text("Show the class diagram (left)").clicked() {
+                if has && ui.selectable_label(uml, "UML").on_hover_text(t("Show the class diagram (left)")).clicked() {
                     self.set_panel(false,!uml);
-                }
-                if has && ui.selectable_label(self.focus_code, t("Focus")).on_hover_text("F11").clicked() {
-                    self.focus_code = !self.focus_code;
                 }
                 ui.separator();
                 match &self.python {
-                    None if self.school.setup_error.is_some() => { ui.label("Setup required"); }
+                    None if self.school.setup_error.is_some() => { ui.label(t("Setup required")); }
                     None => {
                         ui.spinner();
                         let text = if self.preparing_python {
@@ -1376,9 +1409,9 @@ impl EduPythonApp {
                         let text = if ok { info.version.clone() } else { t("No Python found").into() };
                         let missing = info.missing();
                         let dot = if ok && !missing.is_empty() { Color32::from_rgb(230, 160, 40) } else { dot };
-                        let click = if self.school.allow_change { "Click to change" } else { "Click for details" };
+                        let click = if self.school.allow_change { t("Click to change") } else { t("Click for details") };
                         let click = match info.bundled_error.as_deref().filter(|_| info.source != Source::Bundled) {
-                            Some(e) => format!("Built-in Python not usable: {e}\n{click}"),
+                            Some(e) => crate::lang::tr!("Built-in Python not usable: {e}\n{click}", "Python intégré indisponible. {e}\n{click}"),
                             None => click.to_string(),
                         };
                         let resp = ui
@@ -1419,7 +1452,7 @@ impl EduPythonApp {
                 let x_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 13.0, rect.center().y), egui::vec2(18.0, 18.0));
                 let x_resp = ui
                     .interact(x_rect, ui.scope_id().with(("close_tab", &f.name)), egui::Sense::click())
-                    .on_hover_text(if f.is_dirty() { "Close (not saved yet)" } else { "Close (Ctrl+W)" });
+                    .on_hover_text(if f.is_dirty() { t("Close (not saved yet)") } else { t("Close (Ctrl+W)") });
                 if ui.is_rect_visible(rect) {
                     let painter = ui.painter();
                     let radius = egui::CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 };
@@ -1451,12 +1484,12 @@ impl EduPythonApp {
                 }
                 let mut hover = String::new();
                 if f.is_dirty() {
-                    hover.push_str("Not saved yet.\n");
+                    hover.push_str(t("Not saved yet.\n"));
                 }
                 if let Some(path) = f.external.as_ref().filter(|_| self.school.show_paths) {
                     hover.push_str(&format!("{}\n", path.display()));
                 }
-                hover.push_str(if f.external.is_some() { "Right-click: rename, close" } else { "Right-click: rename, close, delete" });
+                hover.push_str(if f.external.is_some() { t("Right-click: rename, close") } else { t("Right-click: rename, close, delete") });
                 resp.widget_info(||egui::WidgetInfo::labeled(egui::Role::Button,true,&f.name));
                 x_resp.widget_info(||egui::WidgetInfo::labeled(egui::Role::Button,true,format!("{} {}", t("Close"),f.name)));
                 let resp = resp.on_hover_text(hover);
@@ -1479,7 +1512,7 @@ impl EduPythonApp {
                 });
             }
             ui.add_space(4.0);
-            if ui.add(IconButton::new(Icon::Plus).small()).on_hover_text("New file (Ctrl+T)").clicked() {
+            if ui.add(IconButton::new(Icon::Plus).small()).on_hover_text(crate::lang::t("New file (Ctrl+T)")).clicked() {
                 new_file = true;
             }
         });
@@ -1519,15 +1552,15 @@ impl EduPythonApp {
         let narrow = ui.available_width() < 380.0;
         let right_part = |app: &mut Self, ui: &mut Ui| {
             // Right to left: A+ is rightmost.
-            if ui.button("A+").on_hover_text("Bigger code font (Ctrl+Alt +)").clicked() {
+            if ui.button("A+").on_hover_text(t("Bigger code font (Ctrl+Alt +)")).clicked() {
                 app.settings.editor_font_size = (app.settings.editor_font_size + 1.0).min(40.0);
             }
-            if ui.button("A−").on_hover_text("Smaller code font (Ctrl+Alt −)").clicked() {
+            if ui.button("A−").on_hover_text(t("Smaller code font (Ctrl+Alt −)")).clicked() {
                 app.settings.editor_font_size = (app.settings.editor_font_size - 1.0).max(9.0);
             }
             if let Some(l) = app.cursor_line {
                 ui.separator();
-                ui.label(RichText::new(format!("Line {l}")).weak());
+                ui.label(RichText::new(crate::lang::tr!("Line {l}", "Ligne {l}")).weak());
             }
         };
         if narrow {
@@ -1603,7 +1636,8 @@ impl EduPythonApp {
                 self.open_file_dialog();
             }
             ui.add_space(4.0);
-            ui.label(RichText::new(t("or drag a Python file here")).weak());
+            let hint = if self.school.can_choose_booklet() { "or drop a Python file or booklet PDF here" } else { "or drag a Python file here" };
+            ui.label(RichText::new(t(hint)).weak());
             ui.add_space(14.0);
             ui.label(RichText::new(t("Several files, classes and UML:")).weak());
             if ui.add(IconButton::new(Icon::New).text(big(t("New Project…"))).min_size(size)).clicked() {
@@ -1655,23 +1689,29 @@ impl EduPythonApp {
 
         let modal = egui::Modal::new(Id::unique("edupython_dialog")).show(ctx, |ui| {
             let screen = ctx.content_rect();
-            ui.set_width((screen.width()-48.0).clamp(240.0,480.0));
+            let width = if matches!(dialog, Dialog::Python { .. } | Dialog::Conflict { .. } | Dialog::Setup) { 680.0 } else { 560.0 };
+            ui.set_width((screen.width()-48.0).clamp(240.0,width));
+            // The modal shares an area with shorter dialogs. Let its contents
+            // grow to fit the screen instead of inheriting the last height.
+            ui.set_max_height((screen.height()-48.0).max(120.0));
             egui::ScrollArea::vertical().id_salt(std::mem::discriminant(&dialog))
-                .max_height((screen.height()-48.0).max(120.0)).show(ui,|ui| {
+                .show(ui,|ui| {
             match &mut dialog {
                 Dialog::NewProject { name, file, location, template, error } => {
                     ui.heading(t("New Project"));
                     ui.add_space(6.0);
-                    ui.label(t("Project name:"));
-                    let r = ui.add(egui::TextEdit::singleline(name).hint_text("e.g. Exercise1").desired_width(f32::INFINITY));
-                    if ui.memory(|m| m.focused().is_none()) {
-                        r.request_focus();
-                    }
-                    ui.label(t("Location:"));
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(location).desired_width(280.0));
+                        ui.add_sized([110.0, 20.0], egui::Label::new(t("Project name:")).halign(Align::Min));
+                        let r = ui.add(egui::TextEdit::singleline(name).hint_text(t("e.g. Exercise1")).desired_width(f32::INFINITY));
+                        if ui.memory(|m| m.focused().is_none()) {
+                            r.request_focus();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add_sized([110.0, 20.0], egui::Label::new(t("Location:")).halign(Align::Min));
+                        ui.add(egui::TextEdit::singleline(location).desired_width((ui.available_width() - 92.0).max(50.0)));
                         if ui.button(t("Choose…")).clicked() {
-                            let mut picker = rfd::FileDialog::new().set_title("Where should the project be created?");
+                            let mut picker = rfd::FileDialog::new().set_title(t("Where should the project be created?"));
                             if Path::new(location.trim()).is_dir() {
                                 picker = picker.set_directory(location.trim());
                             }
@@ -1686,13 +1726,14 @@ impl EduPythonApp {
                         ui.radio_value(template, t, crate::lang::t(t.label()));
                     }
                     ui.add_enabled_ui(template.asks_file_name(), |ui| {
-                        ui.label(t("File name:"));
-                        ui.add(egui::TextEdit::singleline(file).hint_text("e.g. game.py").desired_width(f32::INFINITY));
+                        ui.horizontal(|ui| {
+                            ui.add_sized([110.0, 20.0], egui::Label::new(t("File name:")).halign(Align::Min));
+                            ui.add(egui::TextEdit::singleline(file).hint_text(t("e.g. game.py")).desired_width(f32::INFINITY));
+                        });
                     });
                     ui.add_space(6.0);
                     ui.separator();
-                    ui.label(RichText::new("Demo").strong());
-                    ui.label(RichText::new(t("Try a complete example.")).weak());
+                    ui.strong(t("Examples"));
                     for t in Template::DEMO {
                         ui.radio_value(template, t, crate::lang::t(t.label()));
                     }
@@ -1715,7 +1756,7 @@ impl EduPythonApp {
                     ui.heading(t("New Python File"));
                     ui.add_space(6.0);
                     ui.label(t("File name:"));
-                    let r = ui.add(egui::TextEdit::singleline(name).hint_text("e.g. ex3_9.py").desired_width(f32::INFINITY));
+                    let r = ui.add(egui::TextEdit::singleline(name).hint_text(t("e.g. ex3_9.py")).desired_width(f32::INFINITY));
                     if ui.memory(|m| m.focused().is_none()) {
                         r.request_focus();
                     }
@@ -1727,7 +1768,7 @@ impl EduPythonApp {
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(folder).desired_width(280.0));
                         if ui.button(t("Change…")).clicked() {
-                            let mut picker = rfd::FileDialog::new().set_title("Where should the file be saved?");
+                            let mut picker = rfd::FileDialog::new().set_title(t("Where should the file be saved?"));
                             if Path::new(folder.trim()).is_dir() {
                                 picker = picker.set_directory(folder.trim());
                             }
@@ -1768,7 +1809,7 @@ impl EduPythonApp {
                     ui.label(t("File name:"));
                     let r = ui.add(egui::TextEdit::singleline(name).hint_text("e.g. player.py").desired_width(f32::INFINITY));
                     r.request_focus();
-                    ui.label(RichText::new("Tip for 1CB: put each class in its own file, e.g. ball.py for class Ball.").weak().small());
+                    ui.label(RichText::new(crate::lang::t("Tip for 1CB: put each class in its own file, e.g. ball.py for class Ball.")).weak().small());
                     show_error(ui, error);
                     let (ok, cancel) = ok_cancel(ui, t("Create"), enter);
                     if ok {
@@ -1786,7 +1827,7 @@ impl EduPythonApp {
                     ui.heading(t("Rename File"));
                     let r = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
                     r.request_focus();
-                    ui.label(RichText::new("Remember to update import lines in other files.").weak().small());
+                    ui.label(RichText::new(crate::lang::t("Remember to update import lines in other files.")).weak().small());
                     show_error(ui, error);
                     let (ok, cancel) = ok_cancel(ui, t("Rename"), enter);
                     if ok {
@@ -1805,7 +1846,7 @@ impl EduPythonApp {
                 Dialog::ConfirmDeleteFile { idx } => {
                     let name = self.project.as_ref().unwrap().files[*idx].name.clone();
                     ui.heading(t("Delete File"));
-                    ui.label(format!("Really delete {name}? This cannot be undone."));
+                    ui.label(crate::lang::tr!("Really delete {name}? This cannot be undone.", "Supprimer définitivement {name} ? Cette action est irréversible."));
                     if self.project.as_ref().unwrap().files[*idx].is_dirty() {
                         ui.colored_label(ui.visuals().warn_fg_color, t("Unsaved changes"));
                     }
@@ -1828,12 +1869,12 @@ impl EduPythonApp {
                     let p = self.project.as_ref().unwrap();
                     let (name, dirty, last) = (p.files[*idx].name.clone(), p.files[*idx].is_dirty(), p.files.len() == 1);
                     ui.heading(t("Close File"));
-                    ui.label(if dirty { format!("{name} has unsaved changes.") } else { format!("Close {name}? The file itself is kept.") });
+                    ui.label(if dirty { crate::lang::tr!("{name} has unsaved changes.", "Les modifications de {name} ne sont pas enregistrées.") } else { crate::lang::tr!("Close {name}? The file itself is kept.", "Fermer {name} ? Le fichier sera conservé.") });
                     if last {
                         ui.label(RichText::new(t("Return to the start screen.")).weak());
                     }
                     if self.is_running() && last {
-                        ui.label(RichText::new("The running program is stopped.").weak());
+                        ui.label(RichText::new(t("The running program is stopped.")).weak());
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -1867,7 +1908,7 @@ impl EduPythonApp {
                     egui::ScrollArea::vertical().max_height(155.0).show(ui, |ui| {
                         for (name, selected) in files.iter_mut() {
                             let external = !p.loose && p.index_of(name).is_some_and(|i| p.files[i].external.is_some());
-                            let label = if external { format!("{name} (outside project)") } else { name.clone() };
+                            let label = if external { crate::lang::tr!("{name} (outside project)", "{name} (hors projet)") } else { name.clone() };
                             ui.checkbox(selected, label);
                         }
                     });
@@ -1895,22 +1936,22 @@ impl EduPythonApp {
                     keep &= !cancel;
                 }
                 Dialog::BuildExe { console } => {
-                    ui.heading(if cfg!(windows) { "Build .exe" } else { "Build Program" });
+                    ui.heading(if cfg!(windows) { t("Build .exe") } else { t("Build Program") });
                     ui.add_space(6.0);
                     let current = self.project.as_ref().and_then(|p| p.files.get(self.active)).map(|f| f.name.clone()).unwrap_or_default();
-                    ui.label(format!("Turns {current} (and the files it imports) into one program that runs without Python or EduPython."));
-                    ui.label(RichText::new("Keep confidential solutions out of distributed demos.").weak());
+                    ui.label(crate::lang::tr!("Turns {current} (and the files it imports) into one program that runs without Python or EduPython.", "Transforme {current} et les fichiers importés en un programme autonome qui fonctionne sans Python ni EduPython."));
+                    ui.label(RichText::new(t("Keep confidential solutions out of distributed demos.")).weak());
                     ui.add_space(4.0);
-                    ui.checkbox(console, "Show a console window (for print() and input())");
+                    ui.checkbox(console, t("Show a console window (for print() and input())"));
                     ui.add_space(4.0);
                     if !cfg!(windows) {
                         ui.label(
-                            RichText::new("This builds a program for this computer's system only. For a Windows .exe, build it on Windows.")
+                            RichText::new(t("This builds a program for this computer's system only. For a Windows .exe, build it on Windows."))
                                 .color(Color32::from_rgb(220, 140, 40)),
                         );
                     }
-                    ui.label(RichText::new("It takes a few minutes; the first build on a computer takes longer.").weak());
-                    let (ok, cancel) = ok_cancel(ui, "Build…", enter);
+                    ui.label(RichText::new(t("It takes a few minutes; the first build on a computer takes longer.")).weak());
+                    let (ok, cancel) = ok_cancel(ui, t("Build…"), enter);
                     if ok {
                         let console = *console;
                         keep = false;
@@ -1919,17 +1960,18 @@ impl EduPythonApp {
                     keep &= !cancel;
                 }
                 Dialog::Python { input, error } => {
+                    let dialog_top = ui.cursor().top();
                     ui.heading(t("Python Interpreter"));
                     let mut install = false;
                     if let Some(info) = &self.python {
                         let show_paths = self.school.show_paths;
-                        egui::Grid::new("pyinfo").num_columns(2).show(ui, |ui| {
+                        egui::Grid::new("pyinfo").num_columns(2).max_col_width((ui.available_width() - 165.0).max(120.0)).show(ui, |ui| {
                             if show_paths {
                                 ui.label(t("In use:"));
                                 ui.label(info.exec.display());
                                 ui.end_row();
                             }
-                            ui.label("Version:");
+                            ui.label(t("Version:"));
                             ui.label(format!("{} ({})", info.version, info.source.label()));
                             ui.end_row();
                             for (name, ok) in &info.packages {
@@ -1937,7 +1979,7 @@ impl EduPythonApp {
                                 if *ok {
                                     ui.label(t("installed"));
                                 } else if name == "pygame" && self.school.allow_install {
-                                    install = ui.add_enabled(!self.is_running(), egui::Button::new("Install pygame-ce")).clicked();
+                                    install = ui.add_enabled(!self.is_running(), egui::Button::new(t("Install pygame-ce"))).clicked();
                                 } else {
                                     ui.label(RichText::new(t("not installed")).color(Color32::from_rgb(220, 70, 70)));
                                 }
@@ -1956,15 +1998,24 @@ impl EduPythonApp {
                         });
                         if !info.installed.is_empty() {
                             ui.add_space(4.0);
-                            egui::CollapsingHeader::new(format!("Installed libraries ({})", info.installed.len()))
+                            egui::CollapsingHeader::new(crate::lang::tr!("Installed libraries ({})", "Bibliothèques installées ({})", info.installed.len()))
                                 .id_salt("pylibs")
                                 .show(ui, |ui| {
-                                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                                        egui::Grid::new("pylibs_grid").num_columns(2).striped(true).show(ui, |ui| {
-                                            for (name, version) in &info.installed {
-                                                ui.label(name);
-                                                ui.label(RichText::new(version).weak());
-                                                ui.end_row();
+                                    let cols = if ui.available_width() >= 510.0 { 2 } else { 1 };
+                                    let rows = info.installed.len().div_ceil(cols);
+                                    // Reserve space below the list for the interpreter picker and actions.
+                                    let footer = if self.school.allow_change { 168.0 } else { 132.0 };
+                                    let remaining = screen.height() - (ui.cursor().top() - dialog_top) - footer;
+                                    egui::ScrollArea::vertical().min_scrolled_height(45.0).max_height(remaining.clamp(60.0, 390.0)).show(ui, |ui| {
+                                        ui.columns(cols, |columns| {
+                                            for (i, (column, items)) in columns.iter_mut().zip(info.installed.chunks(rows)).enumerate() {
+                                                egui::Grid::new(("pylibs_grid", i)).num_columns(2).striped(true).show(column, |ui| {
+                                                    for (name, version) in items {
+                                                        ui.label(name);
+                                                        ui.label(RichText::new(version).weak());
+                                                        ui.end_row();
+                                                    }
+                                                });
                                             }
                                         });
                                     });
@@ -1977,7 +2028,7 @@ impl EduPythonApp {
                         keep = false;
                     }
                     if !self.school.allow_change {
-                        ui.label(RichText::new("Python is set up by your school and cannot be changed here.").weak());
+                        ui.label(RichText::new(t("Python is set up by your school and cannot be changed here.")).weak());
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             if ui.button(t("Check again")).clicked() {
@@ -1991,9 +2042,9 @@ impl EduPythonApp {
                     } else {
                     ui.label(t("Use this interpreter:"));
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(input).hint_text("e.g. C:\\Python313\\python.exe or /usr/bin/python3").desired_width(300.0));
+                        ui.add(egui::TextEdit::singleline(input).hint_text(t("e.g. C:\\Python313\\python.exe or /usr/bin/python3")).desired_width((ui.available_width()-108.0).max(70.0)));
                         if ui.button(t("Browse…")).clicked() {
-                            if let Some(f) = rfd::FileDialog::new().set_title("Choose the Python program").pick_file() {
+                            if let Some(f) = rfd::FileDialog::new().set_title(t("Choose the Python program")).pick_file() {
                                 *input = f.to_string_lossy().into_owned();
                             }
                         }
@@ -2030,13 +2081,13 @@ impl EduPythonApp {
                             ui.add_space(4.0);
                         }
                         ui.heading("EduPython");
-                        ui.label(format!("Version {VERSION} (native)"));
+                        ui.label(crate::lang::tr!("Version {VERSION} (native)", "Version {VERSION} (application native)"));
                         ui.add_space(6.0);
-                        ui.label("Dren Gashi");
+                        ui.label(if crate::lang::french() { "Développé par Dren Gashi" } else { "Dren Gashi" });
                         ui.hyperlink_to("edupython.lu", "https://edupython.lu");
                         ui.hyperlink_to("github.com/dren413/EduPython", "https://github.com/dren413/EduPython");
                         ui.add_space(6.0);
-                        ui.label(RichText::new("A Python editor for classes 2CB (code) and 1CB (classes, UML, pygame).").weak());
+                        ui.label(RichText::new(t("A Python editor for classes 2CB (code) and 1CB (classes, UML, pygame).")).weak());
                         ui.add_space(8.0);
                         if ui.button(t("Close")).clicked() || enter {
                             keep = false;
@@ -2054,7 +2105,7 @@ impl EduPythonApp {
                 }
                 Dialog::Shortcuts => {
                     ui.heading(t("Keyboard Shortcuts"));
-                    egui::Grid::new("keys").num_columns(2).striped(true).show(ui, |ui| {
+                    egui::Grid::new("keys").num_columns(2).min_row_height(15.0).spacing([10.0, 2.0]).striped(true).show(ui, |ui| {
                         for (k, v) in [
                             ("F5  /  Ctrl+R", "Run the open file"),
                             ("Shift+F5", t("Stop")),
@@ -2076,12 +2127,12 @@ impl EduPythonApp {
                             ("Ctrl+Alt + / −", "Code font size"),
                             ("Ctrl + / −", "Zoom whole window"),
                         ] {
-                            ui.monospace(k);
+                            ui.monospace(t(k));
                             ui.label(t(v));
                             ui.end_row();
                         }
                     });
-                    ui.label(RichText::new("On a Mac, Ctrl and ⌘ both work.").weak());
+                    ui.label(RichText::new(t("On a Mac, Ctrl and ⌘ both work.")).weak());
                     if ui.button(t("Close")).clicked() || enter {
                         keep = false;
                     }
@@ -2109,12 +2160,12 @@ impl EduPythonApp {
                 Dialog::AddClass { name, own_file, add_import, error } => {
                     ui.heading(t("New Class"));
                     ui.label(t("Class name:"));
-                    let r = ui.add(egui::TextEdit::singleline(name).hint_text("e.g. Player").desired_width(f32::INFINITY));
+                    let r = ui.add(egui::TextEdit::singleline(name).hint_text(t("e.g. Player")).desired_width(f32::INFINITY));
                     r.request_focus();
-                    ui.checkbox(own_file, format!("In its own file ({}.py)", if name.is_empty() { "name".into() } else { name.to_lowercase() }));
+                    ui.checkbox(own_file, crate::lang::tr!("In its own file ({}.py)", "Dans un fichier séparé ({}.py)", if name.is_empty() { "name".into() } else { name.to_lowercase() }));
                     let p = self.project.as_ref().unwrap();
                     let origin = if p.loose || p.files[self.active].external.is_some() { &p.files[self.active].name } else { &p.main_file };
-                    ui.add_enabled(*own_file, egui::Checkbox::new(add_import, format!("Add import to {origin} (reopen if closed)")));
+                    ui.add_enabled(*own_file, egui::Checkbox::new(add_import, crate::lang::tr!("Add import to {origin} (reopen if closed)", "Ajouter l’importation à {origin} (rouvrir si nécessaire)")));
                     show_error(ui, error);
                     let (ok, cancel) = ok_cancel(ui, t("Add class"), enter);
                     if ok {
@@ -2127,9 +2178,9 @@ impl EduPythonApp {
                     keep &= !cancel;
                 }
                 Dialog::AddAttribute { class, name, ty, as_param, error } => {
-                    ui.heading(format!("New attribute in {class}"));
+                    ui.heading(crate::lang::tr!("New attribute in {class}", "Nouvel attribut de {class}"));
                     ui.label(t("Name:"));
-                    let r = ui.add(egui::TextEdit::singleline(name).hint_text("e.g. score").desired_width(f32::INFINITY));
+                    let r = ui.add(egui::TextEdit::singleline(name).hint_text(t("e.g. score")).desired_width(f32::INFINITY));
                     r.request_focus();
                     ui.label(t("Type:"));
                     type_field(ui, "attr_ty", ty, &class_names);
@@ -2142,9 +2193,9 @@ impl EduPythonApp {
                         let t = ty.trim().to_string();
                         let exists = self.find_class(class).is_some_and(|c| c.attributes.iter().any(|a| a.name == n));
                         if !codegen::is_valid_identifier(&n) {
-                            *error = "The name must be a valid Python name (letters, digits, _).".into();
+                            *error = crate::lang::t("The name must be a valid Python name (letters, digits, _).").into();
                         } else if exists {
-                            *error = format!("{class} already has an attribute {n}.");
+                            *error = crate::lang::tr!("{class} already has an attribute {n}.", "La classe {class} possède déjà un attribut {n}.");
                         } else {
                             let as_param = *as_param;
                             match self.edit_class(class, |src, line| {
@@ -2158,17 +2209,17 @@ impl EduPythonApp {
                     keep &= !cancel;
                 }
                 Dialog::AddMethod { class, name, params, ret, constructor, error } => {
-                    ui.heading(if *constructor { format!("Constructor of {class}") } else { format!("New method in {class}") });
+                    ui.heading(if *constructor { crate::lang::tr!("Constructor of {class}", "Constructeur de {class}") } else { crate::lang::tr!("New method in {class}", "Nouvelle méthode de {class}") });
                     if !*constructor {
                         ui.label(t("Name:"));
-                        let r = ui.add(egui::TextEdit::singleline(name).hint_text("e.g. move").desired_width(f32::INFINITY));
+                        let r = ui.add(egui::TextEdit::singleline(name).hint_text(t("e.g. move")).desired_width(f32::INFINITY));
                         r.request_focus();
                     }
                     ui.label(t("Parameters (without self):"));
-                    let r = ui.add(egui::TextEdit::singleline(params).hint_text("e.g. p:(int,int), speed:float").desired_width(f32::INFINITY));
+                    let r = ui.add(egui::TextEdit::singleline(params).hint_text(t("e.g. p:(int,int), speed:float")).desired_width(f32::INFINITY));
                     if *constructor {
                         r.request_focus();
-                        ui.label(RichText::new("Each parameter also becomes an attribute (self.x = x).").weak().small());
+                        ui.label(RichText::new(t("Each parameter also becomes an attribute (self.x = x).")).weak().small());
                     } else {
                         ui.label(t("Return type (optional):"));
                         type_field(ui, "ret_ty", ret, &class_names);
@@ -2186,13 +2237,13 @@ impl EduPythonApp {
                         let n = name.trim().to_string();
                         let exists = self.find_class(class).is_some_and(|c| c.methods.iter().any(|m| m.name == n));
                         if !codegen::is_valid_identifier(&n) {
-                            *error = "The method name must be a valid Python name.".into();
+                            *error = t("The method name must be a valid Python name.").into();
                         } else if exists {
-                            *error = format!("{class} already has a method {n}().");
+                            *error = crate::lang::tr!("{class} already has a method {n}().", "La classe {class} possède déjà une méthode {n}().");
                         } else if parsed.iter().any(|p| p.name == "self" || parsed.iter().filter(|q| q.name == p.name).count() > 1) {
                             *error = t("Use unique parameters and leave out self.").into();
                         } else if let Some(bad) = parsed.iter().find(|p| !codegen::is_valid_identifier(&p.name)) {
-                            *error = format!("'{}' is not a valid parameter name.", bad.name);
+                            *error = crate::lang::tr!("'{}' is not a valid parameter name.", "« {} » n’est pas un nom de paramètre valide.", bad.name);
                         } else {
                             let r = ret.trim().to_string();
                             let c = *constructor;
@@ -2208,7 +2259,7 @@ impl EduPythonApp {
                 }
                 Dialog::ConfirmDeleteMethod { class, line, name } => {
                     ui.heading(t("Delete method"));
-                    ui.label(format!("Delete {name}() from {class}? Its code will be removed (Ctrl+Z in the editor undoes it)."));
+                    ui.label(crate::lang::tr!("Delete {name}() from {class}? Its code will be removed (Ctrl+Z in the editor undoes it).", "Supprimer {name}() de la classe {class} ? Son code sera supprimé. Ctrl+Z dans l’éditeur annule cette action."));
                     let (ok, cancel) = ok_cancel(ui, t("Delete"), false);
                     if ok {
                         let l = *line;
@@ -2274,7 +2325,7 @@ fn ok_cancel(ui: &mut Ui, ok_label: &str, enter: bool) -> (bool, bool) {
 fn type_field(ui: &mut Ui, id: &str, value: &mut String, classes: &[String]) {
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(value).hint_text("int, str, (int,int), list[Ball] …").desired_width(260.0));
-        egui::ComboBox::from_id_salt(id).selected_text("pick").width(70.0).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt(id).selected_text(t("pick")).width(70.0).show_ui(ui, |ui| {
             for t in ["", "int", "float", "str", "bool", "list", "dict", "(int,int)", "(int,int,int)"] {
                 ui.selectable_value(value, t.to_string(), if t.is_empty() { "(none)" } else { t });
             }
@@ -2352,9 +2403,9 @@ impl eframe::App for EduPythonApp {
                 if let Some(e) = info.bundled_error.clone().filter(|_| info.source != Source::Bundled) {
                     let instead = match info.source {
                         Source::NotFound => String::new(),
-                        _ => format!(" Using {} ({}) instead.", info.version, info.source.label()),
+                        _ => crate::lang::tr!(" Using {} ({}) instead.", " Utilisation de {} ({}).", info.version, info.source.label()),
                     };
-                    self.error(format!("The built-in Python could not be prepared: {e}.{instead}"));
+                    self.error(crate::lang::tr!("The built-in Python could not be prepared: {e}.{instead}", "Impossible de préparer Python intégré. {e}.{instead}"));
                 }
                 self.python = Some(info);
             }
@@ -2436,7 +2487,7 @@ impl eframe::App for EduPythonApp {
         if self.school.setup_error.is_some() || self.school.booklet_error.is_some() {
             egui::Panel::top("setup_problem").show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(ui.visuals().warn_fg_color, self.school.setup_error.as_ref().or(self.school.booklet_error.as_ref()).unwrap());
+                    ui.colored_label(ui.visuals().warn_fg_color, t(self.school.setup_error.as_ref().or(self.school.booklet_error.as_ref()).unwrap()));
                     if ui.button(t("Retry")).clicked() { self.retry_setup(&ctx); }
                 });
             });
@@ -2476,7 +2527,7 @@ impl eframe::App for EduPythonApp {
                         self.console.end_line();
                         self.console.push(Kind::Input, &format!("{line}\n"));
                         if let Some(r) = self.runner.as_mut() {
-                            if !r.send_line(&line) { self.error("Input busy. Please try again."); }
+                            if !r.send_line(&line) { self.error(t("Input busy. Please try again.")); }
                         }
                     }
                     ConsoleAction::Goto(path, line) => match self.project_file_for(&path) {
@@ -2485,7 +2536,7 @@ impl eframe::App for EduPythonApp {
                             self.uml_stale = true;
                             self.goto = Some((idx, line));
                         }
-                        None => self.status = format!("{path} is not part of this project"),
+                        None => self.status = crate::lang::tr!("{path} is not part of this project", "{path} ne fait pas partie de ce projet"),
                     },
                 }
             });

@@ -36,8 +36,10 @@ UML class diagram. There is no web view, no Node.js, and nothing to install for 
 3. Try `name = input("Name? ")` followed by `print("Hello", name)` on the next line.
 
 Use **View → Layout** to choose Automatic, Beginner or Advanced when the school allows it.
-Single files start without UML. **F11** hides both side panels. Change common interface
-labels and Python hints to French on the start screen or under View. Some technical messages remain in English.
+Single files start without UML. **F11** hides both side panels. EduPython starts in light
+mode and remembers your choice. Select **Français** on the start screen or under View
+for French menus, dialogs, help and explanations of common Python errors. **Copy** in
+the console keeps the original Python traceback. Some technical messages remain in English.
 
 - **F5** runs the current file. **F6** runs the main file in a project.
 - **Ctrl+F** or **Ctrl+H** finds and replaces literal, case-sensitive text in the active file.
@@ -98,8 +100,10 @@ labels and Python hints to French on the start screen or under View. Some techni
   indentation and plain `-`, `*` and `'` characters.
   If no booklet is installed, EduPython **downloads *Python reference.pdf* once** from
   edupython.lu (mirror: gashi.lu) into the user's app-data folder, so there is always one that
-  works (also offline afterwards). Without internet, the booklet panel explains what to do:
-  **drag the PDF onto it** or choose it, and EduPython keeps a copy. A folded *For IT* part there
+  works (also offline afterwards). To use your own booklet, **drop a PDF anywhere in the
+  window** or choose **File → Open booklet PDF…**. This opens the panel even when hidden
+  and saves an offline copy. You can replace a downloaded booklet the same way.
+  A fixed booklet or exam configuration takes precedence. The empty panel's *For IT* section
   shows the three ways to install it for all users. A school can show
   another one (see below), so a new booklet needs no new EduPython version.
 - The editor scrolls only vertically; long lines wrap. Ctrl + mouse wheel or trackpad pinch

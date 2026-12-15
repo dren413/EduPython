@@ -38,7 +38,7 @@ impl EduPythonApp {
     pub(super) fn visible_panels(&self, width: f32) -> (bool, bool) {
         let (uml, booklet) = self.panel_prefs();
         if self.project.is_none() {
-            return (false, booklet && width >= 850.0);
+            return (false, booklet && (width >= 850.0 || self.prefer_booklet));
         }
         if self.focus_code {
             return (false, false);
@@ -60,17 +60,20 @@ impl EduPythonApp {
 
         let folder = self.projects_folder().or_else(dirs::document_dir);
         let ctx = ctx.clone();
+        let french = crate::lang::french();
         std::thread::spawn(move || {
+            crate::lang::set_french(french);
             let mut lines = vec![
                 format!("EduPython {VERSION} · {}", std::env::consts::OS),
-                format!(
+                crate::lang::tr!(
                     "Settings · {} ({})",
+                    "Configuration · {} ({})",
                     if school.setup_error.is_some() {
-                        "Unavailable"
+                        t("Unavailable")
                     } else if school.managed {
-                        "School"
+                        t("School")
                     } else {
-                        "Home"
+                        t("Home")
                     },
                     school.profile
                 ),
@@ -82,10 +85,10 @@ impl EduPythonApp {
                     packages.push("pygame".into());
                 }
                 for (name, ok) in python::import_checks(&info.exec, &packages) {
-                    lines.push(format!("{} · {}", name, if ok { "OK" } else { "Import failed" }));
+                    lines.push(format!("{} · {}", name, if ok { "OK" } else { t("Import failed") }));
                 }
             } else {
-                lines.push("Python unavailable or still preparing".into());
+                lines.push(t("Python unavailable or still preparing").into());
             }
             let bytes = path.and_then(|p| std::fs::read(p).ok());
             let verified = if school.booklet_sha256.is_empty() {
@@ -102,28 +105,36 @@ impl EduPythonApp {
                 .and_then(|b| hayro::hayro_syntax::Pdf::new(b).ok())
                 .map_or(0, |p| p.pages().len());
             lines.push(if pages == 0 {
-                "Booklet unavailable".into()
+                t("Booklet unavailable").into()
             } else if verified == Some(false) {
-                "Booklet changed · check edition".into()
+                t("Booklet changed · check edition").into()
             } else {
-                format!(
+                crate::lang::tr!(
                     "Booklet · {} · {pages} pages{}",
+                    "Livret · {} · {pages} pages{}",
                     school.edition,
-                    if verified == Some(true) { " · SHA-256 verified" } else { "" }
+                    if verified == Some(true) {
+                        t(" · SHA-256 verified")
+                    } else {
+                        ""
+                    }
                 )
             });
             let writable = folder.is_some_and(|dir| tempfile::NamedTempFile::new_in(dir).is_ok());
             lines.push(
                 if writable {
-                    "Projects folder · writable"
+                    t("Projects folder · writable")
                 } else {
-                    "Projects folder unavailable or read-only"
+                    t("Projects folder unavailable or read-only")
                 }
                 .into(),
             );
-            lines.push(format!(
+            lines.push(crate::lang::tr!(
                 "Downloads · {}   Build · {}   Recovery · {} days",
-                school.allow_downloads, school.allow_build, school.recovery_days
+                "Téléchargements · {}   Compilation · {}   Récupération · {} jours",
+                if school.allow_downloads { t("Yes") } else { t("No") },
+                if school.allow_build { t("Yes") } else { t("No") },
+                school.recovery_days
             ));
             let _ = tx.send(lines.join("\n"));
             ctx.request_repaint();
@@ -139,7 +150,7 @@ impl EduPythonApp {
                     self.diagnostics = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.report = "Check failed".into();
+                    self.report = t("Check failed").into();
                     self.diagnostics = None;
                 }
                 _ => {
