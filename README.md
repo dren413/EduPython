@@ -52,7 +52,7 @@ to check what happens when the code executes.
 Red marks a syntax error. Once the syntax is valid, an orange triangle and
 underline mark the first unreachable statement after `return`, `break`,
 `continue` or `raise` in the same block. You also get a warning if every
-branch of an `if` (including its `else`) returns. Hover for an explanation.
+branch of an `if` (including its `else`) ends with one of these. Hover for an explanation.
 Warnings never block saving or running. This check shares the
 `live_syntax_check` setting and is off by default in exam mode.
 

@@ -336,19 +336,36 @@ pub struct CheckResult {
 }
 
 pub fn compile_source(exec: &PythonExec, text: &str, live: bool) -> Result<CheckResult, String> {
+    compile_within(exec, text, live, Duration::from_secs(10))
+}
+
+/// A Python that hangs is stopped after `limit`, so that later checks still run.
+fn compile_within(exec: &PythonExec, text: &str, live: bool, limit: Duration) -> Result<CheckResult, String> {
     const CHECK: &str = include_str!("check_source.py");
     let mode = if live { "live" } else { "syntax" };
     let mut child = exec.command()
         .args(["-I", "-S", "-W", "ignore", "-c", CHECK, mode])
         .stdin(Stdio::piped()).stderr(Stdio::null()).stdout(Stdio::piped())
         .spawn().map_err(|e| e.to_string())?;
-    let result = child.stdin.take().unwrap().write_all(text.as_bytes());
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    result.map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(crate::lang::t("Syntax check unavailable").into());
+    let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+    let source = text.to_owned();
+    let (tx, rx) = channel();
+    // Not joined: after a timeout, a grandchild (Windows `py`) may keep the pipes open.
+    thread::spawn(move || {
+        let mut out = Vec::new();
+        let result = stdin.write_all(source.as_bytes());
+        drop(stdin);
+        let _ = tx.send(result.and_then(|()| stdout.read_to_end(&mut out)).map(|_| out));
+    });
+    let out = rx.recv_timeout(limit);
+    if out.is_err() {
+        let _ = child.kill();
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+    let status = child.wait().map_err(|e| e.to_string())?;
+    match out {
+        Ok(Ok(out)) if status.success() => serde_json::from_slice(&out).map_err(|e| e.to_string()),
+        _ => Err(crate::lang::t("Syntax check unavailable").into()),
+    }
 }
 
 pub fn syntax_check(exec: &PythonExec, text: &str) -> Result<(), String> {
@@ -764,4 +781,33 @@ print('return, break, continue, raise')
 ";
     let result = compile_source(&info.exec, code, true).unwrap();
     assert!(result.error.is_none() && result.warnings.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hanging_check_is_stopped() {
+    let exec = PythonExec {
+        command: "/bin/sh".into(), pre_args: vec!["-c".into(), "exec sleep 30".into()], extra_path: vec![], isolated: false,
+    };
+    let start = std::time::Instant::now();
+    // More source than fits in the pipe: writing must not block either.
+    assert!(compile_within(&exec, &"x = 1\n".repeat(50_000), true, Duration::from_millis(200)).is_err());
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn mixed_exits_and_long_elif_chains() {
+    let info = detect(&SchoolConfig::default(), None);
+    if info.source == Source::NotFound { return; }
+    let check = |code: &str| -> Vec<_> {
+        let result = compile_source(&info.exec, code, true).unwrap();
+        assert!(result.error.is_none());
+        result.warnings.into_iter().map(|w| (w.line, w.reason)).collect()
+    };
+    assert_eq!(check("def f(x):\n    if x:\n        return 1\n    else:\n        raise ValueError\n    print(1)"), [(6, ExitReason::Branches)]);
+    assert_eq!(check("for x in y:\n    if x:\n        break\n    else:\n        continue\n    print(1)\nprint(2)"), [(6, ExitReason::Branches)]);
+    assert_eq!(check("def f(x):\n    if x:\n        return 1\n    elif x is None:\n        raise ValueError\n    print(1)"), []);
+    let chain: String = (1..600).map(|i| format!("    elif x == {i}: return {i}\n")).collect();
+    let code = format!("def f(x):\n    if x == 0: return 0\n{chain}    else: return -1\n    print(1)");
+    assert_eq!(check(&code), [(603, ExitReason::Branches)]);
 }

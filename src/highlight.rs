@@ -83,7 +83,8 @@ fn tokenize(text: &str) -> Vec<(usize, usize, Tok)> {
 
     let push = |out: &mut Vec<(usize, usize, Tok)>, s: usize, e: usize, t: Tok| {
         if let Some(last) = out.last_mut() {
-            if last.2 == t && last.1 == s {
+            // Adjacent strings stay separate: each has its own prefix.
+            if last.2 == t && last.1 == s && t != Tok::Str {
                 last.1 = e;
                 return;
             }
@@ -282,8 +283,68 @@ mod tests {
     }
 }
 
+/// Bracket pairs (character offsets) inside the `{…}` fields of one f-string
+/// token. Literal text and quoted text inside a field are skipped.
+fn fstring_pairs(token: &str) -> Vec<(usize, usize)> {
+    let chars: Vec<char> = token.chars().collect();
+    let quote = chars.iter().position(|c| matches!(c, '"' | '\'')).unwrap_or(0);
+    let has = |c: char| chars[..quote].iter().any(|p| p.eq_ignore_ascii_case(&c));
+    if !has('f') { return vec![]; }
+    let raw = has('r');
+    let mut pairs = Vec::new();
+    // Open brackets: position, closing character, and whether we are in literal
+    // text at that level (the format after `:` in `{x:>{width}}`).
+    let mut stack: Vec<(usize, char, bool)> = Vec::new();
+    // `{` opens a field in literal text, but a dict or set inside an expression.
+    let mut fields: Vec<usize> = Vec::new();
+    let mut i = quote + 1;
+    while i < chars.len() {
+        let c = chars[i];
+        let literal = stack.last().is_none_or(|top| top.2);
+        if literal {
+            if c == '\\' && !raw {
+                // \N{DASH} names a character, it is not a field.
+                if chars.get(i + 1) == Some(&'N') && chars.get(i + 2) == Some(&'{') {
+                    while i < chars.len() && chars[i] != '}' { i += 1; }
+                    i += 1;
+                } else {
+                    // A backslash does not escape a brace.
+                    i += if matches!(chars.get(i + 1), Some('{' | '}')) { 1 } else { 2 };
+                }
+                continue;
+            }
+            if c == '{' {
+                if stack.is_empty() && chars.get(i + 1) == Some(&'{') { i += 2; continue; }
+                stack.push((i, '}', false));
+                fields.push(i);
+            } else if c == '}' && let Some((open, ..)) = stack.pop() {
+                pairs.push((open, i));
+            }
+        } else {
+            match c {
+                '"' | '\'' => {
+                    i += 1;
+                    while i < chars.len() && chars[i] != c { i += 1; }
+                }
+                '(' => stack.push((i, ')', false)),
+                '[' => stack.push((i, ']', false)),
+                '{' => stack.push((i, '}', false)),
+                ':' => if let Some(top) = stack.last_mut() && fields.contains(&top.0) { top.2 = true; },
+                ')' | ']' | '}' => match stack.pop() {
+                    Some((open, close, _)) if close == c => pairs.push((open, i)),
+                    _ => stack.clear(),
+                },
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    pairs
+}
+
 /// Logical character ranges for the selected identifier or the bracket at
-/// the caret. Reuse Python tokens so quoted examples and comments are skipped.
+/// the caret. Reuse Python tokens so quoted examples and comments are skipped,
+/// except for the expressions in f-strings.
 pub fn matches_at(text: &str, a: usize, b: usize) -> Vec<std::ops::Range<usize>> {
     let (a, b) = (a.min(b), a.max(b));
     if a == b {
@@ -302,6 +363,12 @@ pub fn matches_at(text: &str, a: usize, b: usize) -> Vec<std::ops::Range<usize>>
         if a != b && matches!(kind, Tok::Identifier | Tok::Builtin | Tok::DefName | Tok::SelfKw) {
             if (offset, next) == (a, b) { selected = Some(word); }
             names.push((word, offset..next));
+        } else if a == b && kind == Tok::Str && offset <= a && a <= next {
+            for (open, pos) in fstring_pairs(word) {
+                let (open, pos) = (offset + open, offset + pos);
+                if open == a || pos == a { return vec![open..open + 1, pos..pos + 1]; }
+                if open + 1 == a || pos + 1 == a { left = Some((open, pos)); }
+            }
         } else if a == b && kind == Tok::Text {
             for (i, ch) in word.chars().enumerate() {
                 let pos = offset + i;
@@ -333,4 +400,20 @@ fn editor_matches_are_token_aware() {
     assert_eq!(matches_at("élève = élève + élève2 # élève", 5, 0), vec![0..5, 8..13]);
     assert!(matches_at("x1 x", 0, 1).is_empty());
     assert!(matches_at("x 'x'", 3, 4).is_empty());
+}
+
+#[test]
+fn brackets_in_f_string_fields_match() {
+    let pairs = |s: &str| { let mut p = fstring_pairs(s); p.sort(); p };
+    assert_eq!(pairs("f'{a[0]} ({b})'"), [(2, 7), (4, 6), (10, 12)]);
+    assert_eq!(pairs("f'{{x}} {y}'"), [(8, 10)]);
+    assert_eq!(pairs("f'{x:>{w}}'"), [(2, 9), (6, 8)]);
+    assert_eq!(pairs("f'{d[\")\"]}'"), [(2, 9), (4, 8)]);
+    assert_eq!(pairs("f'{ {1:(2)}[1] }'"), [(2, 15), (4, 10), (7, 9), (11, 13)]);
+    assert_eq!(pairs("f'\\N{DASH}{x}'"), [(10, 12)]);
+    assert_eq!(pairs("Rf'\\{x}'"), [(4, 6)]);
+    assert!(pairs("'{x}'").is_empty() && pairs("f'{(x'").is_empty() && pairs("f'").is_empty());
+    assert_eq!(matches_at("print(f'é{x}')", 9, 9), vec![9..10, 11..12]);
+    assert_eq!(matches_at("print(f'é{x}')", 5, 5), vec![5..6, 13..14]);
+    assert!(matches_at("f'a''{x}'", 5, 5).is_empty(), "a plain string next to an f-string");
 }

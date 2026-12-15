@@ -491,8 +491,8 @@ pub fn unreachable_hint(reason: &crate::python::ExitReason) -> &'static str {
             "raise déclenche une exception. Python saute la suite de ce bloc.",
         ),
         Branches => (
-            "Every branch of this condition returns from the function before this statement.",
-            "Chaque branche de cette condition quitte la fonction avec return avant cette instruction.",
+            "Every branch of this condition leaves this block, so this statement will never run.",
+            "Chaque branche de cette condition quitte ce bloc. Cette instruction ne sera jamais exécutée.",
         ),
     };
     if french() { fr } else { en }

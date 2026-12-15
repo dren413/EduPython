@@ -275,8 +275,11 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
                     changed = true;
                 }
 
-                position = output.cursor_range.map(|r| cursor_position(text, r.primary.index.0));
-                let active_line = position.map(|(line, _)| line);
+                // Without keyboard focus there is no active line, but the toolbar
+                // still shows where the cursor of this file is.
+                position = output.cursor_range.or(output.state.cursor.char_range())
+                    .map(|r| cursor_position(text, r.primary.index.0));
+                let active_line = position.filter(|_| output.cursor_range.is_some()).map(|(line, _)| line);
                 let mut shapes = Vec::new();
                 let issue = opts.check.error.as_ref().filter(|_| !changed);
                 let warnings = if changed { &[][..] } else { opts.check.warnings.as_slice() };
@@ -531,4 +534,25 @@ fn position_counts_characters_and_logical_lines() {
     assert_eq!(cursor_position("élève\nâge", 4), (1, 5));
     assert_eq!(cursor_position("élève\nâge", 6), (2, 1));
     assert_eq!(cursor_position("élève\nâge", 9), (2, 4));
+}
+
+#[test]
+fn position_stays_when_the_editor_loses_focus() {
+    let ctx = egui::Context::default();
+    let id = Id::unique("focus_test");
+    let mut text = "a\nbc\nd".to_owned();
+    let mut frame = |goto_line| {
+        let mut position = None;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            position = show(ui, id, &mut text, EditorOptions {
+                features: Default::default(), check: &Default::default(), font_size: 14.0, dark: false,
+                error_line: None, goto_line, selection: None, bg: Color32::WHITE,
+            }).position;
+        }).textures_delta.clear();
+        position
+    };
+    assert_eq!(frame(Some(2)), Some((2, 1)));
+    ctx.memory_mut(|m| m.surrender_focus(id));
+    assert_eq!(frame(None), Some((2, 1)));
+    assert!(!ctx.memory(|m| m.has_focus(id)));
 }

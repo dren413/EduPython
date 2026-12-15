@@ -10,44 +10,48 @@ def unreachable(source):
     warnings = []
 
     def exits(statement):
-        if isinstance(statement, ast.If):
-            if returns(statement.body) and returns(statement.orelse):
-                return "branches"
-        elif isinstance(statement, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
-            return type(statement).__name__.lower()
-        return None
+        """Why nothing after this statement in the same block can run, or None."""
+        if not isinstance(statement, ast.If):
+            if isinstance(statement, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+                return type(statement).__name__.lower()
+            return None
+        # Follow an elif chain in a loop: long ones would exceed the recursion limit.
+        while True:
+            if not any(exits(s) for s in statement.body):
+                return None
+            rest = statement.orelse
+            if len(rest) == 1 and isinstance(rest[0], ast.If):
+                statement = rest[0]
+            else:
+                return "branches" if any(exits(s) for s in rest) else None
 
-    def returns(block):
-        for statement in block:
-            exit_kind = exits(statement)
-            if exit_kind:
-                return exit_kind in ("return", "branches")
-        return False
-
-    def visit(node):
-        if isinstance(node, ast.expr):
-            return
-        # Only propagate a direct exit to siblings in this exact suite.
-        # A loop, function, try handler or finally block has its own flow.
-        for _, field in ast.iter_fields(node):
-            if isinstance(field, ast.AST):
-                visit(field)
-            elif isinstance(field, list):
-                reason = None
-                for item in field:
-                    if not isinstance(item, ast.AST):
+    # Only propagate a direct exit to siblings in this exact suite.
+    # A loop, function, try handler or finally block has its own flow.
+    def check(tree):
+        todo = [tree]
+        while todo:
+            for _, field in ast.iter_fields(todo.pop()):
+                if isinstance(field, ast.AST):
+                    field = [field]
+                elif not isinstance(field, list):
+                    continue
+                for i, item in enumerate(field):
+                    if not isinstance(item, ast.AST) or isinstance(item, ast.expr):
                         continue
+                    todo.append(item)
+                    reason = exits(item) if i + 1 < len(field) else None
                     if reason:
-                        # Python AST offsets are UTF-8 bytes, the editor uses characters.
-                        prefix = lines[item.lineno - 1].encode("utf-8")[:item.col_offset]
-                        warnings.append(dict(line=item.lineno, column=len(prefix.decode("utf-8")) + 1,
-                                             reason=reason))
-                        break  # Only flag the first statement in each unreachable block.
-                    visit(item)
-                    reason = exits(item)
+                        # Only flag the first statement in each unreachable block.
+                        mark(field[i + 1], reason)
+                        break
 
-    visit(ast.parse(source, "<editor>"))
-    return sorted(warnings, key=lambda w: w["line"])
+    def mark(item, reason):
+        # Python AST offsets are UTF-8 bytes, the editor uses characters.
+        prefix = lines[item.lineno - 1].encode("utf-8")[:item.col_offset]
+        warnings.append(dict(line=item.lineno, column=len(prefix.decode("utf-8")) + 1, reason=reason))
+
+    check(ast.parse(source, "<editor>"))
+    return sorted(warnings, key=lambda w: (w["line"], w["column"]))
 
 
 source = sys.stdin.buffer.read().decode("utf-8")
