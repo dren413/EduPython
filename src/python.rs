@@ -303,19 +303,45 @@ pub fn detect(cfg: &SchoolConfig, custom: Option<&str>) -> PythonInfo {
     }
 }
 
-/// Compile the proposed source in isolated mode. This never runs the pupil's code.
-pub fn syntax_check(exec: &PythonExec, text: &str) -> Result<(), String> {
+/// Python reports one-based source positions. Never execute pupil code or
+/// load the project, site packages or user startup hooks during a check.
+#[derive(Debug, serde::Deserialize)]
+pub struct SyntaxIssue {
+    pub line: usize,
+    pub column: usize,
+    pub message: String,
+}
+
+pub fn compile_source(exec: &PythonExec, text: &str) -> Result<Option<SyntaxIssue>, String> {
+    const CHECK: &str = r#"
+import sys, json
+try:
+    compile(sys.stdin.buffer.read().decode('utf-8'), '<editor>', 'exec')
+except SyntaxError as e:
+    print(json.dumps(dict(line=max(e.lineno or 1, 1), column=max(e.offset or 1, 1),
+                          message=type(e).__name__ + ': ' + e.msg)))
+else:
+    print('null')
+"#;
     let mut child = exec.command()
-        .args(["-I", "-S", "-c", "import sys; compile(sys.stdin.buffer.read().decode('utf-8'), '<UML>', 'exec')"])
-        .stdin(Stdio::piped()).stderr(Stdio::piped()).stdout(Stdio::null())
+        .args(["-I", "-S", "-W", "ignore", "-c", CHECK])
+        .stdin(Stdio::piped()).stderr(Stdio::null()).stdout(Stdio::piped())
         .spawn().map_err(|e| e.to_string())?;
     let result = child.stdin.take().unwrap().write_all(text.as_bytes());
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    result.map_err(|e| e.to_string())?;
     if !out.status.success() {
-        let reason = String::from_utf8_lossy(&out.stderr);
-        return Err(crate::lang::tr!("No code changed. Check the Python syntax. {}", "Le code reste inchangé. Vérifie la syntaxe Python. {}", reason.lines().last().unwrap_or("")));
+        return Err(crate::lang::t("Syntax check unavailable").into());
     }
-    result.map_err(|e| e.to_string())
+    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+}
+
+pub fn syntax_check(exec: &PythonExec, text: &str) -> Result<(), String> {
+    if let Some(issue) = compile_source(exec, text)? {
+        let detail = crate::lang::python_message(&issue.message);
+        return Err(crate::lang::tr!("No code changed. Check the Python syntax. {detail}", "Le code reste inchangé. Vérifie la syntaxe Python. {detail}"));
+    }
+    Ok(())
 }
 
 /// Check a user-entered interpreter path.

@@ -28,8 +28,30 @@ pub const BOOKLET_URL: &str = "https://edupython.lu/Python%20reference.pdf";
 /// Tried in this order when EduPython downloads the booklet itself.
 pub const BOOKLET_URLS: [&str; 2] = [BOOKLET_URL, "https://www.gashi.lu/edupython/Python%20reference.pdf"];
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EditorConfig {
+    pub live_syntax_check: bool,
+    pub matching_brackets: bool,
+    pub indentation_guides: bool,
+    pub highlight_current_line: bool,
+    pub highlight_occurrences: bool,
+}
+
+impl Default for EditorConfig {
+    fn default() -> Self {
+        Self {
+            live_syntax_check: true,
+            matching_brackets: true,
+            indentation_guides: true,
+            highlight_current_line: true,
+            highlight_occurrences: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SchoolConfig {
+    pub editor: EditorConfig,
     /// The ini file that was loaded (`None` = no ini, built-in defaults).
     pub source: Option<PathBuf>,
     pub managed: bool,
@@ -68,6 +90,7 @@ pub struct SchoolConfig {
 impl Default for SchoolConfig {
     fn default() -> Self {
         Self {
+            editor: EditorConfig::default(),
             source: None,
             managed: false,
             setup_error: None,
@@ -128,7 +151,7 @@ impl SchoolConfig {
     fn read_settings(path: &Path, managed: bool) -> Self {
         match std::fs::read_to_string(path) {
             Ok(text) if !managed || text.trim_start_matches('\u{feff}').lines().any(|l|
-                matches!(l.trim().to_ascii_lowercase().as_str(), "[python]" | "[school]" | "[display]" | "[booklet]" | "[projects]")) => {
+                matches!(l.trim().to_ascii_lowercase().as_str(), "[python]" | "[school]" | "[display]" | "[editor]" | "[booklet]" | "[projects]")) => {
                 let mut cfg = Self::parse(text.trim_start_matches('\u{feff}'), path);
                 cfg.managed = managed;
                 cfg
@@ -174,6 +197,7 @@ impl SchoolConfig {
             allow_install: false,
             ..Self::default()
         };
+        let mut live = None;
         let mut packages_set = false;
         let mut section = String::new();
         for raw in text.lines() {
@@ -194,6 +218,11 @@ impl SchoolConfig {
                         cfg.python_paths.push(resolve_command(value, &base));
                     }
                 }
+                ("editor", "live_syntax_check") => live = Some(parse_bool(value, false)),
+                ("editor", "matching_brackets") => cfg.editor.matching_brackets = parse_bool(value, true),
+                ("editor", "indentation_guides") => cfg.editor.indentation_guides = parse_bool(value, true),
+                ("editor", "highlight_current_line") => cfg.editor.highlight_current_line = parse_bool(value, true),
+                ("editor", "highlight_occurrences") => cfg.editor.highlight_occurrences = parse_bool(value, true),
                 ("python", "fallback_search") => cfg.fallback_search = parse_bool(value, cfg.fallback_search),
                 ("python", "allow_change") => cfg.allow_change = parse_bool(value, cfg.allow_change),
                 ("python", "allow_install") => cfg.allow_install = parse_bool(value, cfg.allow_install),
@@ -233,6 +262,7 @@ impl SchoolConfig {
         if !matches!(cfg.profile.as_str(), "auto" | "beginner" | "advanced" | "exam") {
             cfg.setup_error = Some("Unknown school profile. Check the school settings.".into());
         }
+        cfg.editor.live_syntax_check = live.unwrap_or(cfg.profile != "exam");
         if cfg.profile == "exam" || cfg.setup_error.is_some() {
             cfg.allow_change = false;
             cfg.allow_downloads = false;
@@ -524,4 +554,15 @@ fn managed_pdf_digest_is_checked_before_use() {
     let mut wrong=cfg;
     wrong.apply_booklet_override(None);
     assert!(wrong.booklet_error.is_some());
+}
+
+#[test]
+fn editor_options_and_exam_defaults() {
+    let parse = |s| SchoolConfig::parse(s, Path::new("test.ini")).editor;
+    assert!(parse("").live_syntax_check);
+    assert!(!parse("[school]\nprofile=exam").live_syntax_check);
+    assert!(parse("[editor]\nlive_syntax_check=yes\n[school]\nprofile=exam").live_syntax_check);
+    let muted = parse("[editor]\nlive_syntax_check=no\nmatching_brackets=no\nindentation_guides=no\nhighlight_current_line=no\nhighlight_occurrences=no");
+    assert!(!muted.live_syntax_check && !muted.matching_brackets && !muted.indentation_guides);
+    assert!(!muted.highlight_current_line && !muted.highlight_occurrences);
 }

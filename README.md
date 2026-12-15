@@ -41,6 +41,22 @@ mode and remembers your choice. Select **Français** on the start screen or unde
 for French menus, dialogs, help and explanations of common Python errors. **Copy** in
 the console keeps the original Python traceback. Some technical messages remain in English.
 
+### Editor feedback
+
+Pause for a second or save the active file to check its Python syntax. Hover over
+the marked line for an explanation in English or French. Correct the first error
+to see the next one. Saving always remains available. The check runs locally
+using the selected interpreter and never executes the program. Run with **F5**
+to check what happens when the code executes.
+
+Place the cursor beside a bracket to see its partner, or select a whole identifier
+to highlight matching names in that file. Matching is by spelling, across scopes.
+The editor skips quoted text and comments. Light guides show four-space indentation
+levels. The line and column count starts at 1 and follows the original source even
+when a long line wraps.
+
+### Keyboard shortcuts and tools
+
 - **F5** runs the current file. **F6** runs the main file in a project.
 - **Ctrl+F** or **Ctrl+H** finds and replaces literal, case-sensitive text in the active file.
   **Ctrl+Shift+F** searches the booklet.
@@ -169,6 +185,9 @@ When replacing a booklet, update its optional edition and SHA-256 digest too.
 An explicit configuration or booklet that cannot be read shows a warning. Reconnect and use
 **Retry**. Editing and saving stay available if the settings are missing. See
 [the sample configuration](packaging/edupython.example.ini) for offline, history and build controls.
+The optional `[editor]` section controls the visual aids individually. Live syntax
+checks default to off for the exam profile. Set `live_syntax_check = yes` explicitly
+to allow them in that profile. Setting it to `no` disables both idle and save checks.
 These switches control the editor. Python code runs under the current account and can use
 its files and network. Run only trusted files, and use managed OS accounts for exams.
 

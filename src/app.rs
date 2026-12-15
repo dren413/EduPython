@@ -1,6 +1,7 @@
 //! The EduPython application window.
 
 mod files;
+mod live;
 mod search;
 mod tools;
 use crate::lang::t;
@@ -107,7 +108,8 @@ pub struct EduPythonApp {
     dialog: Option<Dialog>,
     error_marker: Option<(String, usize)>,
     goto: Option<(usize, usize)>,
-    cursor_line: Option<usize>,
+    cursor_position: Option<(usize, usize)>,
+    live: live::LiveCheck,
     allow_close: bool,
     window_title: String,
     status: String,
@@ -216,7 +218,8 @@ impl EduPythonApp {
             dialog: None,
             error_marker: None,
             goto: None,
-            cursor_line: None,
+            cursor_position: None,
+            live: live::LiveCheck::default(),
             allow_close: false,
             window_title: String::new(),
             status: String::new(),
@@ -282,7 +285,8 @@ impl EduPythonApp {
         self.search = search::Search::default();
         self.project = Some(project);
         self.goto = None;
-        self.cursor_line = None;
+        self.cursor_position = None;
+        self.live.invalidate();
         self.active = 0;
         self.uml_stale = true;
         self.uml.fit_request = true;
@@ -502,7 +506,9 @@ impl EduPythonApp {
     fn save(&mut self) -> bool {
         let Some(p) = self.project.as_ref() else { return true };
         let indices: Vec<_> = (0..p.files.len()).collect();
-        self.save_indices(&indices, !p.loose)
+        let ok = self.save_indices(&indices, !p.loose);
+        self.live.saved = ok;
+        ok
     }
 
     fn retry_setup(&mut self, ctx: &Context) {
@@ -1537,7 +1543,8 @@ impl EduPythonApp {
             self.error_marker = None;
         }
         self.goto = None;
-        self.cursor_line = None;
+        self.cursor_position = None;
+        self.live.invalidate();
         self.uml_stale = true;
     }
 
@@ -1549,7 +1556,7 @@ impl EduPythonApp {
         self.active = self.active.min(self.project.as_ref().unwrap().files.len() - 1);
         // Above the code: file tabs (left), line number and code size A− A+ (right).
         // In a narrow editor the right part gets its own row, so tabs never sit under it.
-        let narrow = ui.available_width() < 380.0;
+        let narrow = ui.available_width() < 445.0;
         let right_part = |app: &mut Self, ui: &mut Ui| {
             // Right to left: A+ is rightmost.
             if ui.button("A+").on_hover_text(t("Bigger code font (Ctrl+Alt +)")).clicked() {
@@ -1558,9 +1565,9 @@ impl EduPythonApp {
             if ui.button("A−").on_hover_text(t("Smaller code font (Ctrl+Alt −)")).clicked() {
                 app.settings.editor_font_size = (app.settings.editor_font_size - 1.0).max(9.0);
             }
-            if let Some(l) = app.cursor_line {
+            if let Some((l,c)) = app.cursor_position {
                 ui.separator();
-                ui.label(RichText::new(crate::lang::tr!("Line {l}", "Ligne {l}")).weak());
+                ui.label(RichText::new(crate::lang::tr!("Line {l} · Col {c}", "Ligne {l} · Col {c}")).weak());
             }
         };
         if narrow {
@@ -1583,6 +1590,12 @@ impl EduPythonApp {
         let file = &mut p.files[idx];
         let (replaced, selection) = self.search.bar(ui, id, &mut file.text);
 
+        let features = self.school.editor;
+        let exec = self.python.as_ref().filter(|info| features.live_syntax_check && info.source != Source::NotFound).map(|info| &info.exec);
+        self.live.update(ui.ctx(), id, &file.text, exec);
+        if self.live.unavailable {
+            ui.weak(t("Syntax check unavailable"));
+        }
         let error_line = self.error_marker.as_ref().filter(|(f, _)| *f == file.name).map(|(_, l)| *l);
         let goto_line = self.goto.filter(|(i, _)| *i == idx).map(|(_, l)| l);
         if goto_line.is_some() {
@@ -1599,12 +1612,11 @@ impl EduPythonApp {
             ui,
             id,
             &mut file.text,
-            EditorOptions { font_size: self.settings.editor_font_size, dark, error_line, goto_line, selection, bg },
+            EditorOptions { features, issue: self.live.issue.as_ref(), font_size: self.settings.editor_font_size, dark, error_line, goto_line, selection, bg },
         );
-        if resp.cursor_line.is_some() {
-            self.cursor_line = resp.cursor_line;
-        }
+        self.cursor_position = resp.position;
         if resp.changed || replaced {
+            ui.ctx().request_repaint();
             self.uml_stale = true;
             if error_line.is_some() {
                 self.error_marker = None;

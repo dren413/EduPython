@@ -150,10 +150,12 @@ pub fn apply_key(text: &mut String, start: usize, end: usize, key: EditKey) -> O
 
 pub struct EditorResponse {
     pub changed: bool,
-    pub cursor_line: Option<usize>,
+    pub position: Option<(usize, usize)>,
 }
 
-pub struct EditorOptions {
+pub struct EditorOptions<'a> {
+    pub features: crate::config::EditorConfig,
+    pub issue: Option<&'a crate::python::SyntaxIssue>,
     pub font_size: f32,
     pub dark: bool,
     /// 1-based line to mark as the error line.
@@ -175,6 +177,12 @@ fn char_index_of_line(text: &str, line: usize) -> usize {
         }
     }
     text.chars().count()
+}
+
+fn cursor_position(text: &str, ci: usize) -> (usize, usize) {
+    text.chars().take(ci).fold((1, 1), |(line, col), ch| {
+        if ch == '\n' { (line + 1, 1) } else { (line, col + 1) }
+    })
 }
 
 fn line_of_char(text: &str, ci: usize) -> usize {
@@ -235,7 +243,7 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
         ui.memory_mut(|m| m.request_focus(id));
     }
 
-    let mut cursor_line = None;
+    let mut position = None;
     Frame::NONE.fill(opts.bg).show(ui, |ui| {
         // Vertical scrolling only; long lines wrap instead of scrolling sideways.
         ScrollArea::vertical().id_salt(id.with("scroll")).auto_shrink(false).show(ui, |ui| {
@@ -244,7 +252,7 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
                 let height = (n_lines.max(visible_rows)) as f32 * row_h + 2.0 * margin_y;
                 let (gutter, _) = ui.allocate_exact_size(vec2(gutter_w, height), Sense::hover());
                 // Reserved now, filled after layout, so it is drawn *behind* the text.
-                let error_bg_idx = ui.painter().add(egui::Shape::Noop);
+                let background = ui.painter().add(egui::Shape::Noop);
 
                 let font2 = font.clone();
                 let mut layouter = move |ui: &Ui, buf: &dyn TextBuffer, wrap_width: f32| {
@@ -267,10 +275,20 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
                     changed = true;
                 }
 
-                let active_line = output
-                    .cursor_range
-                    .map(|r| line_of_char(text, r.primary.index.0));
-                cursor_line = active_line;
+                position = output.cursor_range.map(|r| cursor_position(text, r.primary.index.0));
+                let active_line = position.map(|(line, _)| line);
+                let mut shapes = Vec::new();
+                let issue = opts.issue.filter(|_| !changed);
+                let error_line = issue.map(|e| e.line).or(opts.error_line);
+                let mut matches = output.cursor_range.map(|range| {
+                    let (a,b) = (range.primary.index.0, range.secondary.index.0);
+                    if (a == b && opts.features.matching_brackets) || (a != b && opts.features.highlight_occurrences) {
+                        crate::highlight::matches_at(text, a, b)
+                    } else { Vec::new() }
+                }).unwrap_or_default().into_iter().peekable();
+                let mut offset = 0;
+                let mut column = 1;
+                let mut underline = None;
 
                 // Screen y-range of every logical line (a wrapped line spans several rows).
                 let origin = output.galley_pos;
@@ -283,6 +301,44 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
                     } else if let Some(l) = lines.last_mut() {
                         l.1 = bottom;
                     }
+                    let len = row.glyphs.len();
+                    if start_new { column = 1; }
+                    if bottom >= ui.clip_rect().top() && top <= ui.clip_rect().bottom() {
+                        let x = |i: usize| origin.x + row.pos.x + row.glyphs.get(i).map_or(row.size.x, |g| g.pos.x);
+                        if start_new && opts.features.indentation_guides {
+                            let mut depth = 0;
+                            for (i,g) in row.glyphs.iter().enumerate() {
+                                match g.chr {
+                                    ' ' => depth += 1,
+                                    '\t' => depth += INDENT - depth % INDENT,
+                                    _ => break,
+                                }
+                                if depth % INDENT == 0 {
+                                    let guide = x(i+1) - char_w * INDENT as f32 + 1.0;
+                                    shapes.push(egui::Shape::line_segment([pos2(guide, top), pos2(guide, bottom)],
+                                        egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(120,140,165,65))));
+                                }
+                            }
+                        }
+                        while let Some(m) = matches.peek() {
+                            if m.start >= offset + len { break; }
+                            if m.end > offset {
+                                let rect = Rect::from_x_y_ranges(x(m.start.saturating_sub(offset))..=x(m.end-offset), top..=bottom);
+                                shapes.push(egui::Shape::rect_filled(rect, 2.0, Color32::from_rgba_unmultiplied(45,170,215,72)));
+                            }
+                            if m.end > offset + len { break; }
+                            matches.next();
+                        }
+                        if let Some(e) = issue.filter(|e| e.line == lines.len() && e.column >= column) {
+                            let i = e.column - column;
+                            if i < len || row.ends_with_newline || offset + len == output.galley.text().chars().count() {
+                                let left = x(i.min(len));
+                                underline = Some((left, bottom - 1.0));
+                            }
+                        }
+                    }
+                    column += len;
+                    offset += len + usize::from(row.ends_with_newline);
                     start_new = row.ends_with_newline;
                 }
                 let line_range = |n: usize| -> (f32, f32) {
@@ -293,11 +349,37 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
                 };
 
                 let full_x = gutter.left()..=ui.max_rect().right();
-                if let Some(l) = opts.error_line {
+                if let Some(l) = active_line.filter(|_| opts.features.highlight_current_line) {
                     let (top, bottom) = line_range(l);
-                    let shape = egui::Shape::rect_filled(Rect::from_x_y_ranges(full_x.clone(), top..=bottom), 0.0, error_bg);
-                    ui.painter().set(error_bg_idx, shape);
+                    let fill = Color32::from_rgba_unmultiplied(90, 150, 215, if dark { 26 } else { 18 });
+                    shapes.push(egui::Shape::rect_filled(Rect::from_x_y_ranges(full_x.clone(), top..=bottom), 0.0, fill));
                 }
+                if let Some(l) = error_line {
+                    let (top, bottom) = line_range(l);
+                    let rect = Rect::from_x_y_ranges(full_x.clone(), top..=bottom);
+                    shapes.push(egui::Shape::rect_filled(rect, 0.0, error_bg));
+                    if let Some(e) = issue {
+                        let red = if dark { Color32::from_rgb(255,125,125) } else { Color32::from_rgb(193,40,52) };
+                        ui.painter().circle_filled(pos2(gutter.left()+5.0, top+row_h/2.0), 3.5, red);
+                        if let Some((x,y)) = underline {
+                            let points = (0..=6).map(|i| pos2(x + char_w*i as f32/6.0, y - (i%2) as f32*2.0)).collect();
+                            ui.painter().add(egui::Shape::line(points, egui::Stroke::new(1.5, red)));
+                        }
+                        if ui.rect_contains_pointer(rect) {
+                            let detail = crate::lang::python_message(&e.message);
+                            let line = e.line;
+                            let col = e.column;
+                            let location = crate::lang::tr!("Line {line}, column {col}", "Ligne {line}, colonne {col}");
+                            egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), id.with("syntax"), egui::PopupAnchor::Pointer)
+                                .show(|ui| {
+                                    ui.strong(location);
+                                    ui.label(detail.as_ref());
+                                    if let Some(hint) = crate::lang::hint(&e.message) { ui.label(hint); }
+                                });
+                        }
+                    }
+                }
+                ui.painter().set(background, egui::Shape::Vec(shapes));
 
                 // Line numbers for the visible lines only.
                 let clip = ui.clip_rect();
@@ -307,7 +389,7 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
                         continue;
                     }
                     let n = i + 1;
-                    let color = if opts.error_line == Some(n) {
+                    let color = if error_line == Some(n) {
                         Color32::from_rgb(230, 80, 80)
                     } else if active_line == Some(n) {
                         gutter_active
@@ -325,7 +407,7 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
         });
     });
 
-    EditorResponse { changed, cursor_line }
+    EditorResponse { changed, position }
 }
 
 fn apply_smart_key(ui: &Ui, id: Id, text: &mut String, key: EditKey) -> bool {
@@ -413,4 +495,11 @@ fn toggle_three_short_lines_twice() {
     let (a,b)=apply_key(&mut text,0,5,EditKey::ToggleComment).unwrap();
     assert_eq!(apply_key(&mut text,a,b,EditKey::ToggleComment),Some((0,5)));
     assert_eq!(text, "a\nb\né");
+}
+
+#[test]
+fn position_counts_characters_and_logical_lines() {
+    assert_eq!(cursor_position("élève\nâge", 4), (1, 5));
+    assert_eq!(cursor_position("élève\nâge", 6), (2, 1));
+    assert_eq!(cursor_position("élève\nâge", 9), (2, 4));
 }

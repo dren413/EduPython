@@ -4,6 +4,8 @@ Each section is the text of that GitHub release. Add the new section before tagg
 
 ## v2.1.0
 
+- Check the active file's syntax after a pause or on Save. Hover over the first error for feedback in English or French. Exam mode disables these checks by default.
+- Highlight the current line, matching brackets and occurrences of a selected identifier. Show indentation guides and the cursor's line and column.
 - Single-file and project layouts with independent panel preferences. Use F11 to focus on code, F5 for the open file and F6 for the project main file.
 - Find and replace in code with Ctrl+F or Ctrl+H. Search the booklet with Ctrl+Shift+F.
 - Recover local crash drafts to a new file. Export selected Python files as a ZIP and review PDF identification before sharing.

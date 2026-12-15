@@ -8,6 +8,7 @@ use eframe::egui::{
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tok {
     Text,
+    Identifier,
     Keyword,
     Builtin,
     Str,
@@ -152,7 +153,7 @@ fn tokenize(text: &str) -> Vec<(usize, usize, Tok)> {
             } else if BUILTINS.contains(&word) && !(s > 0 && b[s - 1] == b'.') {
                 Tok::Builtin
             } else {
-                Tok::Text
+                Tok::Identifier
             };
             push(&mut out, s, i, tok);
             prev_word = word;
@@ -220,7 +221,7 @@ pub fn print_spans(text: &str) -> Vec<(std::ops::Range<usize>, Color32, bool)> {
         .into_iter()
         .map(|(s, e, tok)| {
             let color = match tok {
-                Tok::Text => p.text,
+                Tok::Text | Tok::Identifier => p.text,
                 Tok::Keyword => p.keyword,
                 Tok::Builtin => p.builtin,
                 Tok::Str => p.string,
@@ -242,7 +243,7 @@ pub fn highlight(text: &str, font: FontId, dark: bool) -> LayoutJob {
     for (s, e, tok) in tokenize(text) {
         let mut format = TextFormat::simple(font.clone(), p.text);
         format.color = match tok {
-            Tok::Text => p.text,
+            Tok::Text | Tok::Identifier => p.text,
             Tok::Keyword => p.keyword,
             Tok::Builtin => p.builtin,
             Tok::Str => p.string,
@@ -279,4 +280,57 @@ mod tests {
         assert!(toks.iter().any(|t| t.2 == Tok::DefName && &src[t.0..t.1] == "A"));
         assert!(toks.iter().any(|t| t.2 == Tok::Decorator));
     }
+}
+
+/// Logical character ranges for the selected identifier or the bracket at
+/// the caret. Reuse Python tokens so quoted examples and comments are skipped.
+pub fn matches_at(text: &str, a: usize, b: usize) -> Vec<std::ops::Range<usize>> {
+    let (a, b) = (a.min(b), a.max(b));
+    if a == b {
+        let near = text.chars().skip(a.saturating_sub(1)).take(if a == 0 { 1 } else { 2 });
+        if !near.into_iter().any(|c| "()[]{}".contains(c)) { return vec![]; }
+    }
+    let tokens = tokenize(text);
+    let mut offset = 0;
+    let mut names = Vec::new();
+    let mut selected = None;
+    let mut stack = Vec::new();
+    let mut left = None;
+    for (start, end, kind) in tokens {
+        let word = &text[start..end];
+        let next = offset + word.chars().count();
+        if a != b && matches!(kind, Tok::Identifier | Tok::Builtin | Tok::DefName | Tok::SelfKw) {
+            if (offset, next) == (a, b) { selected = Some(word); }
+            names.push((word, offset..next));
+        } else if a == b && kind == Tok::Text {
+            for (i, ch) in word.chars().enumerate() {
+                let pos = offset + i;
+                if let Some(k) = "([{".find(ch) {
+                    stack.push((pos, k));
+                } else if let Some(k) = ")]}".find(ch) {
+                    let Some((open, expected)) = stack.pop() else { continue };
+                    if k != expected {
+                        stack.clear();
+                        continue;
+                    }
+                    if open == a || pos == a { return vec![open..open + 1, pos..pos + 1]; }
+                    if open + 1 == a || pos + 1 == a { left = Some((open, pos)); }
+                }
+            }
+        }
+        offset = next;
+    }
+    if let Some((open, close)) = left { return vec![open..open + 1, close..close + 1]; }
+    names.into_iter().filter(|(name, _)| Some(*name) == selected).map(|(_, range)| range).collect()
+}
+
+#[test]
+fn editor_matches_are_token_aware() {
+    assert_eq!(matches_at("é = ([1, ')']) # )", 4, 4), vec![4..5, 13..14]);
+    assert_eq!(matches_at("x = [1]", 7, 7), vec![4..5, 6..7]);
+    assert!(matches_at("([)]", 0, 0).is_empty());
+    assert!(matches_at("'(x)'", 1, 1).is_empty());
+    assert_eq!(matches_at("élève = élève + élève2 # élève", 5, 0), vec![0..5, 8..13]);
+    assert!(matches_at("x1 x", 0, 1).is_empty());
+    assert!(matches_at("x 'x'", 3, 4).is_empty());
 }

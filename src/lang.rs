@@ -465,6 +465,7 @@ pub fn t(label: &str) -> &str {
         "No classes yet.\nRight-click here (or press + Class) to add one,\nor write  class Name:  in your code." => {
             "Aucune classe.\nClic droit ou bouton + Classe pour en ajouter une,\nou écris  class Nom:  dans ton code."
         }
+        "Syntax check unavailable" => "Vérification de la syntaxe indisponible",
         _ => label,
     }
 }
