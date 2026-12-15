@@ -473,9 +473,21 @@ pub fn t(label: &str) -> &str {
 pub fn hint(message: &str) -> Option<&'static str> {
     let message = message.trim();
     let (en, fr) = match message.split(':').next()? {
-        "IndentationError" | "TabError" => (
-            "Check the spaces at the beginning of each line. Use four spaces inside a block.",
-            "Vérifie les espaces au début des lignes. Utilise quatre espaces dans un bloc.",
+        "IndentationError" if message.contains("expected an indented block") => (
+            "Place the cursor before the first word of the line after the colon and press Tab to indent it.",
+            "Place le curseur avant le premier mot de la ligne qui suit les deux-points et appuie sur Tab pour la décaler vers la droite.",
+        ),
+        "IndentationError" if message.contains("unexpected indent") => (
+            "Press Shift+Tab on this line to move it one level to the left.",
+            "Appuie sur Maj+Tab sur cette ligne pour la décaler d’un niveau vers la gauche.",
+        ),
+        "IndentationError" => (
+            "Align this line with the others in the same block. Use Tab to indent and Shift+Tab to move back.",
+            "Aligne cette ligne avec les autres lignes du même bloc. Utilise Tab pour aller vers la droite et Maj+Tab pour revenir vers la gauche.",
+        ),
+        "TabError" => (
+            "Remove the indentation on the affected lines, then use Tab in EduPython to indent them again.",
+            "Supprime le retrait des lignes concernées, puis utilise Tab dans EduPython pour les indenter à nouveau.",
         ),
         "SyntaxError" => (
             "Check the colon, quotes and brackets on this line and the one above.",
@@ -524,6 +536,19 @@ pub fn hint(message: &str) -> Option<&'static str> {
         _ => return None,
     };
     Some(if FRENCH.get() { fr } else { en })
+}
+
+#[test]
+fn indentation_hints_follow_the_editor_keys() {
+    for (fr, back) in [(false, "Shift+Tab"), (true, "Maj+Tab")] {
+        set_french(fr);
+        let missing = hint("IndentationError: expected an indented block after 'if' statement on line 1").unwrap();
+        assert!(missing.contains("Tab") && !missing.contains(back));
+        assert!(hint("IndentationError: unexpected indent").unwrap().contains(back));
+        assert!(hint("IndentationError: unindent does not match any outer indentation level").unwrap().contains(back));
+        assert!(hint("TabError: inconsistent use of tabs and spaces in indentation").unwrap().contains("Tab"));
+    }
+    set_french(false);
 }
 
 #[test]
