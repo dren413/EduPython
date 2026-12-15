@@ -17,6 +17,7 @@ Each section is the text of that GitHub release. Add the new section before tagg
 - Added a cinema ticket example and more Unicode support in PDFs.
 - School profiles, booklet edition and SHA-256 checks, and a setup report with package imports and a writable folder check.
 - Pinned Python runtime and package hashes. Release checks cover the bundled libraries and optional signing steps.
+- Includes version 2.0.12, which was not released separately: safer saves with conflict comparison, clearer project exports, and school switches for downloads, builds and history. See the [changelog](https://github.com/dren413/EduPython/blob/main/CHANGELOG.md).
 
 ## v2.0.12
 
