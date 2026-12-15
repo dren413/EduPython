@@ -489,9 +489,11 @@ pub fn hint(message: &str) -> Option<&'static str> {
             "Remove the indentation on the affected lines, then use Tab in EduPython to indent them again.",
             "Supprime le retrait des lignes concernées, puis utilise Tab dans EduPython pour les indenter à nouveau.",
         ),
-        "SyntaxError" => (
-            "Check the colon, quotes and brackets on this line and the one above.",
-            "Vérifie les deux-points, les guillemets et les parenthèses sur cette ligne et la précédente.",
+        // The parser marks where it got stuck. Preserve any more precise
+        // diagnosis it supplied without adding a speculative second hint.
+        "SyntaxError" if message == "SyntaxError: invalid syntax" => (
+            "The marker shows where Python got stuck. Read the statement from the beginning. The mistake may be before the marker.",
+            "Le repère indique où Python a bloqué. Relis l’instruction depuis le début. L’erreur peut se trouver avant le repère.",
         ),
         "NameError" | "UnboundLocalError" => (
             "Check spelling and capitals. Give the variable a value before using it.",
@@ -536,6 +538,30 @@ pub fn hint(message: &str) -> Option<&'static str> {
         _ => return None,
     };
     Some(if FRENCH.get() { fr } else { en })
+}
+
+#[test]
+fn only_generic_syntax_errors_need_a_reading_hint() {
+    for fr in [false, true] {
+        set_french(fr);
+        let advice = hint("SyntaxError: invalid syntax\n").unwrap();
+        assert!(advice.contains(if fr { "avant le repère" } else { "before the marker" }));
+        for detail in [
+            "expected ':'",
+            "invalid syntax. Perhaps you forgot a comma?",
+            "invalid syntax. Maybe you meant '==' or ':=' instead of '='?",
+            "'return' outside function",
+            "'(' was never closed",
+            "a future parser diagnostic",
+        ] {
+            let message = format!("SyntaxError: {detail}");
+            assert_eq!(hint(&message), None);
+            if !fr || detail == "a future parser diagnostic" {
+                assert_eq!(python_message(&message), message);
+            }
+        }
+    }
+    set_french(false);
 }
 
 #[test]
@@ -585,6 +611,12 @@ pub fn python_message(message: &str) -> std::borrow::Cow<'_, str> {
     };
     let fr = match (kind, detail) {
         ("SyntaxError", "invalid syntax") => "Syntaxe incorrecte".into(),
+        ("SyntaxError", "invalid syntax. Perhaps you forgot a comma?") => {
+            "Syntaxe incorrecte. As-tu oublié une virgule ?".into()
+        }
+        ("SyntaxError", "invalid syntax. Maybe you meant '==' or ':=' instead of '='?") => {
+            "Syntaxe incorrecte. Voulais-tu écrire « == » ou « := » à la place de « = » ?".into()
+        }
         ("SyntaxError", "expected ':'") => "Il manque le signe « : »".into(),
         ("SyntaxError", s) if s.starts_with("unterminated string literal") => {
             "Chaîne de caractères non terminée".into()
