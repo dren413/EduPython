@@ -60,6 +60,12 @@ fn unpack_embedded() -> Result<PathBuf, String> {
     use std::io::Cursor;
     use std::time::{Duration, SystemTime};
 
+    // One at a time: two detections in this process (e.g. "Check again" during
+    // the first start) share the temporary folder below. The second one waits
+    // and then finds the finished files.
+    static UNPACKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = UNPACKING.lock().unwrap_or_else(|e| e.into_inner());
+
     let EmbeddedPaths { base, dir, exe, marker } = embedded_paths().ok_or(crate::lang::t("No app-data folder"))?;
     if marker.exists() && exe.exists() {
         return Ok(exe);

@@ -796,7 +796,7 @@ fn a_hanging_check_is_stopped() {
 }
 
 #[test]
-fn mixed_exits_and_long_elif_chains() {
+fn mixed_exits_are_marked() {
     let info = detect(&SchoolConfig::default(), None);
     if info.source == Source::NotFound { return; }
     let check = |code: &str| -> Vec<_> {
@@ -807,7 +807,15 @@ fn mixed_exits_and_long_elif_chains() {
     assert_eq!(check("def f(x):\n    if x:\n        return 1\n    else:\n        raise ValueError\n    print(1)"), [(6, ExitReason::Branches)]);
     assert_eq!(check("for x in y:\n    if x:\n        break\n    else:\n        continue\n    print(1)\nprint(2)"), [(6, ExitReason::Branches)]);
     assert_eq!(check("def f(x):\n    if x:\n        return 1\n    elif x is None:\n        raise ValueError\n    print(1)"), []);
+}
+
+#[test]
+fn long_elif_chains_are_checked() {
+    let info = detect(&SchoolConfig::default(), None);
+    if info.source == Source::NotFound { return; }
     let chain: String = (1..600).map(|i| format!("    elif x == {i}: return {i}\n")).collect();
     let code = format!("def f(x):\n    if x == 0: return 0\n{chain}    else: return -1\n    print(1)");
-    assert_eq!(check(&code), [(603, ExitReason::Branches)]);
+    let result = compile_source(&info.exec, &code, true).unwrap();
+    assert!(result.error.is_none());
+    assert_eq!(result.warnings.into_iter().map(|w| (w.line, w.reason)).collect::<Vec<_>>(), [(603, ExitReason::Branches)]);
 }

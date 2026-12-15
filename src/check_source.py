@@ -1,6 +1,7 @@
 """Embedded editor check. Read the source from stdin and never run it."""
 import json
 import sys
+import threading
 
 
 def unreachable(source):
@@ -54,14 +55,23 @@ def unreachable(source):
     return sorted(warnings, key=lambda w: (w["line"], w["column"]))
 
 
-source = sys.stdin.buffer.read().decode("utf-8")
-try:
-    # Parsing alone would accept e.g. a return outside a function.
-    compile(source, "<editor>", "exec")
-except SyntaxError as e:
-    error = dict(line=max(e.lineno or 1, 1), column=max(e.offset or 1, 1),
-                 message=type(e).__name__ + ": " + e.msg)
-    print(json.dumps(dict(error=error, warnings=[])))
-else:
-    warnings = unreachable(source) if sys.argv[1] == "live" else []
-    print(json.dumps(dict(error=None, warnings=warnings)))
+def main():
+    source = sys.stdin.buffer.read().decode("utf-8")
+    try:
+        # Parsing alone would accept e.g. a return outside a function.
+        compile(source, "<editor>", "exec")
+    except SyntaxError as e:
+        error = dict(line=max(e.lineno or 1, 1), column=max(e.offset or 1, 1),
+                     message=type(e).__name__ + ": " + e.msg)
+        print(json.dumps(dict(error=error, warnings=[])))
+    else:
+        warnings = unreachable(source) if sys.argv[1] == "live" else []
+        print(json.dumps(dict(error=None, warnings=warnings)))
+
+
+# Windows gives the main thread a small stack, which deeply nested code (such
+# as a very long elif chain) can overflow in Python's compiler.
+threading.stack_size(64 * 1024 * 1024)
+worker = threading.Thread(target=main)
+worker.start()
+worker.join()
