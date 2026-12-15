@@ -312,19 +312,34 @@ pub struct SyntaxIssue {
     pub message: String,
 }
 
-pub fn compile_source(exec: &PythonExec, text: &str) -> Result<Option<SyntaxIssue>, String> {
-    const CHECK: &str = r#"
-import sys, json
-try:
-    compile(sys.stdin.buffer.read().decode('utf-8'), '<editor>', 'exec')
-except SyntaxError as e:
-    print(json.dumps(dict(line=max(e.lineno or 1, 1), column=max(e.offset or 1, 1),
-                          message=type(e).__name__ + ': ' + e.msg)))
-else:
-    print('null')
-"#;
+#[derive(Debug, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ExitReason {
+    Return,
+    Break,
+    Continue,
+    Raise,
+    Branches,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct Unreachable {
+    pub line: usize,
+    pub column: usize,
+    pub reason: ExitReason,
+}
+
+#[derive(Default, Debug, serde::Deserialize)]
+pub struct CheckResult {
+    pub error: Option<SyntaxIssue>,
+    pub warnings: Vec<Unreachable>,
+}
+
+pub fn compile_source(exec: &PythonExec, text: &str, live: bool) -> Result<CheckResult, String> {
+    const CHECK: &str = include_str!("check_source.py");
+    let mode = if live { "live" } else { "syntax" };
     let mut child = exec.command()
-        .args(["-I", "-S", "-W", "ignore", "-c", CHECK])
+        .args(["-I", "-S", "-W", "ignore", "-c", CHECK, mode])
         .stdin(Stdio::piped()).stderr(Stdio::null()).stdout(Stdio::piped())
         .spawn().map_err(|e| e.to_string())?;
     let result = child.stdin.take().unwrap().write_all(text.as_bytes());
@@ -337,7 +352,7 @@ else:
 }
 
 pub fn syntax_check(exec: &PythonExec, text: &str) -> Result<(), String> {
-    if let Some(issue) = compile_source(exec, text)? {
+    if let Some(issue) = compile_source(exec, text, false)?.error {
         let detail = crate::lang::python_message(&issue.message);
         return Err(crate::lang::tr!("No code changed. Check the Python syntax. {detail}", "Le code reste inchangé. Vérifie la syntaxe Python. {detail}"));
     }
@@ -681,4 +696,72 @@ fn fast_output_stays_bounded_and_can_be_stopped() {
         thread::sleep(Duration::from_millis(10));
     }
     assert!(saw_output && !run.is_running());
+}
+
+#[test]
+fn unreachable_marks_only_the_first_statement_after_each_exit() {
+    use ExitReason::*;
+    let info = detect(&SchoolConfig::default(), None);
+    if info.source == Source::NotFound { return; }
+    let code = "def example(items):
+    for x in items:
+        if x:
+            break
+            print(1)
+        continue
+        print(2)
+    if items:
+        raise ValueError()
+        print(3)
+    return 'é'; print(4)
+    print(5)
+
+def sign(x):
+    if x > 0:
+        return 1
+    elif x == 0:
+        return 0
+    else:
+        return -1
+    print(6)
+";
+    let result = compile_source(&info.exec, code, true).unwrap();
+    assert!(result.error.is_none());
+    let marks: Vec<_> = result.warnings.into_iter().map(|w| (w.line, w.column, w.reason)).collect();
+    assert_eq!(marks, vec![(5,13,Break), (7,9,Continue), (10,9,Raise), (11,17,Return), (21,5,Branches)]);
+    assert!(syntax_check(&info.exec, code).is_ok(), "warnings must not block UML edits");
+    let broken = compile_source(&info.exec, &format!("{code}if x"), true).unwrap();
+    assert!(broken.error.is_some() && broken.warnings.is_empty());
+}
+
+#[test]
+fn conditional_exits_and_separate_blocks_stay_clear() {
+    let info = detect(&SchoolConfig::default(), None);
+    if info.source == Source::NotFound { return; }
+    let code = "def example(items):
+    if items:
+        return True
+    for x in items:
+        if x:
+            continue
+        print(x)
+        break
+    else:
+        print('empty')
+    try:
+        raise ValueError()
+    except ValueError:
+        print('caught')
+    finally:
+        print('cleanup')
+    if not items:
+        return 0
+    else:
+        print('still here')
+    return False
+
+print('return, break, continue, raise')
+";
+    let result = compile_source(&info.exec, code, true).unwrap();
+    assert!(result.error.is_none() && result.warnings.is_empty());
 }

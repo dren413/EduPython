@@ -155,7 +155,7 @@ pub struct EditorResponse {
 
 pub struct EditorOptions<'a> {
     pub features: crate::config::EditorConfig,
-    pub issue: Option<&'a crate::python::SyntaxIssue>,
+    pub check: &'a crate::python::CheckResult,
     pub font_size: f32,
     pub dark: bool,
     /// 1-based line to mark as the error line.
@@ -278,7 +278,10 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
                 position = output.cursor_range.map(|r| cursor_position(text, r.primary.index.0));
                 let active_line = position.map(|(line, _)| line);
                 let mut shapes = Vec::new();
-                let issue = opts.issue.filter(|_| !changed);
+                let issue = opts.check.error.as_ref().filter(|_| !changed);
+                let warnings = if changed { &[][..] } else { opts.check.warnings.as_slice() };
+                let orange = if dark { Color32::from_rgb(255,176,77) } else { Color32::from_rgb(186,86,0) };
+                let mut pending = warnings.iter().peekable();
                 let error_line = issue.map(|e| e.line).or(opts.error_line);
                 let mut matches = output.cursor_range.map(|range| {
                     let (a,b) = (range.primary.index.0, range.secondary.index.0);
@@ -302,7 +305,10 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
                         l.1 = bottom;
                     }
                     let len = row.glyphs.len();
-                    if start_new { column = 1; }
+                    if start_new {
+                        column = 1;
+                        while pending.peek().is_some_and(|w| w.line < lines.len()) { pending.next(); }
+                    }
                     if bottom >= ui.clip_rect().top() && top <= ui.clip_rect().bottom() {
                         let x = |i: usize| origin.x + row.pos.x + row.glyphs.get(i).map_or(row.size.x, |g| g.pos.x);
                         if start_new && opts.features.indentation_guides {
@@ -328,6 +334,15 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
                             }
                             if m.end > offset + len { break; }
                             matches.next();
+                        }
+                        if let Some(w) = pending.peek().filter(|w| w.line == lines.len() && w.column >= column) {
+                            let i = w.column - column;
+                            if i < len && error_line != Some(w.line) {
+                                let left = x(i);
+                                let right = x(len).min(left + 18.0 * char_w);
+                                let y = bottom - 1.0;
+                                ui.painter().line_segment([pos2(left, y), pos2(right, y)], egui::Stroke::new(1.5, orange));
+                            }
                         }
                         if let Some(e) = issue.filter(|e| e.line == lines.len() && e.column >= column) {
                             let i = e.column - column;
@@ -391,6 +406,20 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
                     let n = i + 1;
                     let color = if error_line == Some(n) {
                         Color32::from_rgb(230, 80, 80)
+                    } else if let Ok(index) = warnings.binary_search_by_key(&n, |w| w.line) {
+                        let w = &warnings[index];
+                        let mid = pos2(gutter.left()+5.0, top+row_h/2.0);
+                        painter.add(egui::Shape::convex_polygon(vec![
+                            mid+vec2(0.0,-4.5), mid+vec2(4.5,3.5), mid+vec2(-4.5,3.5)
+                        ], orange, egui::Stroke::NONE));
+                        if ui.rect_contains_pointer(Rect::from_x_y_ranges(full_x.clone(), top..=bottom)) {
+                            egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), id.with("unreachable"), egui::PopupAnchor::Pointer)
+                                .show(|ui| {
+                                    ui.strong(crate::lang::t("Unreachable code"));
+                                    ui.label(crate::lang::unreachable_hint(&w.reason));
+                                });
+                        }
+                        orange
                     } else if active_line == Some(n) {
                         gutter_active
                     } else {

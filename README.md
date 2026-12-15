@@ -49,6 +49,13 @@ to see the next one. Saving always remains available. The check runs locally
 using the selected interpreter and never executes the program. Run with **F5**
 to check what happens when the code executes.
 
+Red marks a syntax error. Once the syntax is valid, an orange triangle and
+underline mark the first unreachable statement after `return`, `break`,
+`continue` or `raise` in the same block. You also get a warning if every
+branch of an `if` (including its `else`) returns. Hover for an explanation.
+Warnings never block saving or running. This check shares the
+`live_syntax_check` setting and is off by default in exam mode.
+
 Place the cursor beside a bracket to see its partner, or select a whole identifier
 to highlight matching names in that file. Matching is by spelling, across scopes.
 The editor skips quoted text and comments. Light guides show four-space indentation

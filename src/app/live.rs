@@ -1,6 +1,6 @@
 //! One check at a time. A new edit replaces the queued snapshot, and
 //! results belong only to the tab, interpreter and text that requested them.
-use crate::python::{PythonExec, SyntaxIssue, compile_source};
+use crate::python::{CheckResult, PythonExec, compile_source};
 use eframe::egui::{Context, Id};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -10,8 +10,8 @@ pub(super) struct LiveCheck {
     target: Option<(Id, PythonExec, String)>,
     revision: u64,
     due: Option<Instant>,
-    running: Option<(u64, Receiver<Result<Option<SyntaxIssue>, String>>)>,
-    pub issue: Option<SyntaxIssue>,
+    running: Option<(u64, Receiver<Result<CheckResult, String>>)>,
+    pub result: CheckResult,
     pub unavailable: bool,
     pub saved: bool,
 }
@@ -20,7 +20,7 @@ impl LiveCheck {
     pub fn invalidate(&mut self) {
         self.target = None;
         self.revision += 1;
-        self.issue = None;
+        self.result = CheckResult::default();
         self.unavailable = false;
         self.due = None;
         self.saved = false;
@@ -35,7 +35,7 @@ impl LiveCheck {
         };
         if *revision == self.revision {
             self.unavailable = result.is_err();
-            self.issue = result.ok().flatten();
+            self.result = result.unwrap_or_default();
         }
         self.running = None;
     }
@@ -78,7 +78,7 @@ impl LiveCheck {
         if std::thread::Builder::new()
             .name("syntax".into())
             .spawn(move || {
-                let _ = tx.send(compile_source(&exec, &code));
+                let _ = tx.send(compile_source(&exec, &code, true));
                 ctx.request_repaint();
             })
             .is_err()
@@ -112,19 +112,22 @@ mod tests {
         assert_eq!(live.due, due);
         let (tx, rx) = mpsc::channel();
         live.running = Some((live.revision, rx));
-        tx.send(Ok(Some(SyntaxIssue {
-            line: 1,
-            column: 5,
-            message: "old".into(),
-        })))
+        tx.send(Ok(CheckResult {
+            error: Some(python::SyntaxIssue {
+                line: 1,
+                column: 5,
+                message: "old".into(),
+            }),
+            warnings: vec![],
+        }))
         .unwrap();
         live.update(&ctx, id, "if x: pass", Some(&exec));
-        assert!(live.issue.is_none());
+        assert!(live.result.error.is_none());
         let rev = live.revision;
         live.update(&ctx, Id::unique("second"), "if x: pass", Some(&exec));
         assert_ne!(live.revision, rev);
         live.update(&ctx, id, "if x", None);
-        assert!(live.due.is_none() && live.issue.is_none());
+        assert!(live.due.is_none() && live.result.error.is_none());
     }
 
     #[test]
@@ -147,7 +150,7 @@ mod tests {
                 live.poll();
             }
             assert!(!live.unavailable);
-            live.issue.as_ref().map(|issue| (issue.line, issue.column))
+            live.result.error.as_ref().map(|issue| (issue.line, issue.column))
         };
         assert_eq!(save("âge = 18\nif âge > 10\n    pass"), Some((2, 12)));
         assert_eq!(save("âge = 18\nif âge > 10:\n    raise RuntimeError()"), None);

@@ -1612,7 +1612,7 @@ impl EduPythonApp {
             ui,
             id,
             &mut file.text,
-            EditorOptions { features, issue: self.live.issue.as_ref(), font_size: self.settings.editor_font_size, dark, error_line, goto_line, selection, bg },
+            EditorOptions { features, check: &self.live.result, font_size: self.settings.editor_font_size, dark, error_line, goto_line, selection, bg },
         );
         self.cursor_position = resp.position;
         if resp.changed || replaced {

@@ -466,8 +466,36 @@ pub fn t(label: &str) -> &str {
             "Aucune classe.\nClic droit ou bouton + Classe pour en ajouter une,\nou écris  class Nom:  dans ton code."
         }
         "Syntax check unavailable" => "Vérification de la syntaxe indisponible",
+        "Unreachable code" => "Code inaccessible",
         _ => label,
     }
+}
+
+pub fn unreachable_hint(reason: &crate::python::ExitReason) -> &'static str {
+    use crate::python::ExitReason::*;
+    let (en, fr) = match reason {
+        Return => (
+            "The function ends at return. This statement will never run.",
+            "La fonction se termine avec return. Cette instruction ne sera jamais exécutée.",
+        ),
+        Break => (
+            "break exits the loop before this statement can run.",
+            "break quitte la boucle avant que cette instruction puisse être exécutée.",
+        ),
+        Continue => (
+            "continue skips the rest of this iteration of the loop.",
+            "continue passe à l’itération suivante sans exécuter la suite du bloc.",
+        ),
+        Raise => (
+            "raise triggers an exception, so Python skips the rest of this block.",
+            "raise déclenche une exception. Python saute la suite de ce bloc.",
+        ),
+        Branches => (
+            "Every branch of this condition returns from the function before this statement.",
+            "Chaque branche de cette condition quitte la fonction avec return avant cette instruction.",
+        ),
+    };
+    if french() { fr } else { en }
 }
 
 pub fn hint(message: &str) -> Option<&'static str> {
