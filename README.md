@@ -190,7 +190,8 @@ and last the user's own ini in the app-data folder.
 When replacing a booklet, update its optional edition and SHA-256 digest too.
 
 An explicit configuration or booklet that cannot be read shows a warning. Reconnect and use
-**Retry**. Editing and saving stay available if the settings are missing. See
+**Retry**. Without the configured booklet, EduPython uses the downloaded one, and pupils can
+drop their own PDF. Only the exam profile or a `sha256` digest requires the exact booklet. Editing and saving stay available if the settings are missing. See
 [the sample configuration](packaging/edupython.example.ini) for offline, history and build controls.
 The optional `[editor]` section controls the visual aids individually. Live syntax
 checks default to off for the exam profile. Set `live_syntax_check = yes` explicitly

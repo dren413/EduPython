@@ -136,7 +136,7 @@ fn setup_booklet(school: &SchoolConfig, settings: &mut Settings, ctx: &Context)
 {
     settings.private_session = !school.remember_recent;
     if settings.private_session { settings.clear_history(); }
-    if school.setup_error.is_some() || school.booklet_error.is_some() { return (None, None); }
+    if school.setup_error.is_some() || school.booklet_blocked() { return (None, None); }
     let personal = if school.managed {
         settings.school_booklet.as_ref().filter(|(config, _)| Some(config) == school.source.as_ref()).map(|(_, path)| path)
     } else {
@@ -148,7 +148,8 @@ fn setup_booklet(school: &SchoolConfig, settings: &mut Settings, ctx: &Context)
         .or_else(|| crate::runtime::cached_booklet().map(|p| (crate::runtime::BUNDLED_BOOKLET_TITLE.to_string(),p)));
     let download = (chosen.is_none() && school.allow_downloads).then(|| crate::runtime::download_booklet(ctx.clone()));
     let booklet = chosen.map(|(mut title,p)| {
-        if !school.edition.is_empty() { title.push_str(&format!(" · {}",school.edition)); }
+        // Do not label a substitute with the edition of the missing booklet.
+        if !school.edition.is_empty() && (school.booklet.is_some() || school.booklet_error.is_none()) { title.push_str(&format!(" · {}",school.edition)); }
         Booklet::new(p, title, settings.booklet_page)
     });
     (booklet, download)
@@ -973,6 +974,7 @@ impl EduPythonApp {
         self.settings.booklet_page = 0;
         self.booklet = Some(Booklet::new(path, title, 0));
         self.booklet_error = None;
+        self.school.booklet_error = None;
         self.booklet_rx = None;
         self.set_panel(true, true);
         Ok(())
@@ -993,7 +995,7 @@ impl EduPythonApp {
     /// Booklet panel when no booklet was found: download it, drop or choose a
     /// PDF, and (folded) how IT installs it for everybody.
     fn missing_booklet(&mut self, ui: &mut Ui) {
-        if let Some(e) = self.school.setup_error.as_ref().or(self.school.booklet_error.as_ref()) {
+        if let Some(e) = self.school.setup_error.as_ref().or(self.school.booklet_error.as_ref().filter(|_| self.school.booklet_blocked())) {
             ui.label(t(e));
             if ui.button(t("Retry school setup")).clicked() { self.retry_setup(ui.ctx()); }
             return;

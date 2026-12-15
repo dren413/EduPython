@@ -10,7 +10,7 @@ Each section is the text of that GitHub release. Add the new section before tagg
 - Single-file and project layouts with independent panel preferences. Use F11 to focus on code, F5 for the open file and F6 for the project main file.
 - Find and replace in code with Ctrl+F or Ctrl+H. Search the booklet with Ctrl+Shift+F.
 - Recover local crash drafts to a new file. Export selected Python files as a ZIP and review PDF identification before sharing.
-- Drop a booklet PDF anywhere in the window or choose it from File, even with a downloaded booklet open. Fixed school booklets stay in place.
+- Drop a booklet PDF anywhere in the window or choose it from File, even with a downloaded booklet open. An available school booklet stays in place. If it is missing, pupils see a warning and can still download or drop one, except in exam mode or when a SHA-256 digest is set.
 - Restore the right-aligned Python, UML, Booklet and theme controls. Dialogs grow to fit their contents and the available screen space.
 - French dialogs, help and common Python diagnostics, a cinema ticket example and more Unicode support in PDFs.
 - School profiles, booklet edition and SHA-256 checks, and a setup report with package imports and a writable folder check.

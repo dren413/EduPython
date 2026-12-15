@@ -445,8 +445,18 @@ mod drop_tests {
         fs::remove_file(&pdf).unwrap();
         let mut saved = Settings::load();
         assert_eq!(setup_booklet(&a.school, &mut saved, &ctx).0.unwrap().path, cached);
+        // A configured booklet that is missing must not block pupils.
+        a.school.booklet_error = Some("missing".into());
+        assert!(setup_booklet(&a.school, &mut saved, &ctx).0.is_some());
+        fs::write(&pdf, &bytes).unwrap();
+        a.dialog = None;
+        drop_pdf(&mut a);
+        assert!(a.dialog.is_none() && a.school.booklet_error.is_none());
+        a.school.booklet_error = Some("missing".into());
         a.school.profile = "exam".into();
         assert!(!a.school.can_choose_booklet());
+        assert!(setup_booklet(&a.school, &mut saved, &ctx).0.is_none());
+        a.school.booklet_error = None;
         a.school.profile = "auto".into();
         a.school.booklet = Some(home.join("school.pdf"));
         assert!(!a.school.can_choose_booklet());

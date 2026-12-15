@@ -118,11 +118,21 @@ impl Default for SchoolConfig {
 }
 
 impl SchoolConfig {
-    /// A downloaded or personally chosen PDF can be replaced. An explicit
-    /// school or command-line selection stays in effect, even when offline.
+    /// Exams and a SHA-256 digest require one exact booklet.
+    fn exact_booklet(&self) -> bool {
+        self.profile == "exam" || !self.booklet_sha256.is_empty()
+    }
+
+    /// The required booklet is missing or wrong, so no other one may be shown.
+    /// Elsewhere the booklet is only an aid: a missing one is just a warning.
+    pub fn booklet_blocked(&self) -> bool {
+        self.booklet_error.is_some() && self.exact_booklet()
+    }
+
+    /// A downloaded or personally chosen PDF can be replaced, also when the
+    /// configured one is missing. An available school or command-line PDF stays.
     pub fn can_choose_booklet(&self) -> bool {
-        self.setup_error.is_none() && self.booklet_error.is_none() && self.booklet.is_none()
-            && self.profile != "exam" && self.booklet_sha256.is_empty()
+        self.setup_error.is_none() && self.booklet.is_none() && !self.exact_booklet()
     }
 
     /// Find and load the configuration for this computer. `explicit` is the
@@ -141,7 +151,7 @@ impl SchoolConfig {
             ensure_user_ini();
             Self { source: user_dir().map(|d| d.join(INI_NAME)), ..Self::default() }
         };
-        if cfg.booklet.is_none() && cfg.booklet_error.is_none() && cfg.setup_error.is_none() {
+        if cfg.booklet.is_none() && !cfg.booklet_blocked() && cfg.setup_error.is_none() {
             cfg.booklet = dirs.iter().filter(|d| !cfg.managed || Some(*d) != user_dir().as_ref())
                 .map(|d| d.join(DEFAULT_BOOKLET)).find(|p| p.is_file());
         }
@@ -169,9 +179,15 @@ impl SchoolConfig {
     pub fn apply_booklet_override(&mut self, path: Option<&Path>) {
         if let Some(path) = path {
             let path = PathBuf::from(expand_vars(&path.to_string_lossy()));
-            self.booklet_title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            self.booklet = path.is_file().then_some(path);
-            self.booklet_error = self.booklet.is_none().then(|| "The requested booklet is unavailable. Reconnect and retry.".into());
+            if path.is_file() {
+                self.booklet_title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                self.booklet = Some(path);
+                self.booklet_error = None;
+            } else {
+                // Outside exams, the booklet from the ini (if any) is still useful.
+                if self.exact_booklet() { self.booklet = None; }
+                self.booklet_error = Some("The requested booklet is unavailable. Reconnect and retry.".into());
+            }
         }
         if !self.booklet_sha256.is_empty() {
             use sha2::{Digest,Sha256};
@@ -565,4 +581,30 @@ fn editor_options_and_exam_defaults() {
     let muted = parse("[editor]\nlive_syntax_check=no\nmatching_brackets=no\nindentation_guides=no\nhighlight_current_line=no\nhighlight_occurrences=no");
     assert!(!muted.live_syntax_check && !muted.matching_brackets && !muted.indentation_guides);
     assert!(!muted.highlight_current_line && !muted.highlight_occurrences);
+}
+
+#[test]
+fn a_missing_booklet_only_blocks_when_an_exact_one_is_required() {
+    let dir = tempfile::tempdir().unwrap();
+    let ini = dir.path().join(INI_NAME);
+    let load = |text: &str, arg: Option<&Path>| {
+        std::fs::write(&ini, text).unwrap();
+        let mut cfg = SchoolConfig::load(Some(&ini));
+        cfg.apply_booklet_override(arg);
+        cfg
+    };
+    let missing = dir.path().join("offline.pdf");
+    let cfg = load("[booklet]\nfile=gone.pdf", None);
+    assert!(cfg.booklet_error.is_some() && !cfg.booklet_blocked() && cfg.can_choose_booklet() && cfg.allow_downloads);
+    let cfg = load("[booklet]", Some(&missing));
+    assert!(cfg.booklet_error.is_some() && cfg.can_choose_booklet());
+    for strict in ["[booklet]\nfile=gone.pdf\nsha256=00", "[school]\nprofile=exam\n[booklet]\nfile=gone.pdf"] {
+        let cfg = load(strict, None);
+        assert!(cfg.booklet_blocked() && !cfg.can_choose_booklet());
+    }
+    // A missing --booklet falls back to the one in the ini, except in exams.
+    std::fs::write(dir.path().join("ref.pdf"), b"%PDF").unwrap();
+    let cfg = load("[booklet]\nfile=ref.pdf\ntitle=Reference", Some(&missing));
+    assert_eq!((cfg.booklet, cfg.booklet_title.as_str()), (Some(dir.path().join("ref.pdf")), "Reference"));
+    assert!(load("[school]\nprofile=exam\n[booklet]\nfile=ref.pdf", Some(&missing)).booklet_blocked());
 }
