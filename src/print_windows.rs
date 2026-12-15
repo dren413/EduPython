@@ -136,11 +136,11 @@ pub fn print(files: &[PrintFile], info: &PrintInfo, title: &str) -> Result<bool,
         if ok == 0 {
             free();
             let err = CommDlgExtendedError();
-            return if err == 0 { Ok(false) } else { Err(format!("The print dialog could not be opened (error {err}).")) };
+            return if err == 0 { Ok(false) } else { Err(crate::lang::tr!("The print dialog could not be opened (error {err}).", "Impossible d’ouvrir la fenêtre d’impression (erreur {err}).", "Der Druckdialog konnte nicht geöffnet werden (Fehler {err}).")) };
         }
         if hdc.is_null() {
             free();
-            return Err("No printer was chosen.".into());
+            return Err(crate::lang::t("No printer was chosen.").into());
         }
 
         let dpi_x = GetDeviceCaps(hdc, LOGPIXELSX as i32).max(1);
@@ -170,13 +170,13 @@ pub fn print(files: &[PrintFile], info: &PrintInfo, title: &str) -> Result<bool,
         let doc = DOCINFOW { cbSize: std::mem::size_of::<DOCINFOW>() as i32, lpszDocName: doc_name.as_ptr(), ..Default::default() };
         let mut result = Ok(true);
         if StartDocW(hdc, &doc) <= 0 {
-            result = Err("The printer did not accept the document.".into());
+            result = Err(crate::lang::t("The printer did not accept the document.").into());
         } else {
             // If the driver cannot make copies itself, nCopies tells us how many to print.
             for _ in 0..copies.max(1) {
                 for (i, page) in pages.iter().enumerate() {
                     if StartPage(hdc) <= 0 {
-                        result = Err("Printing stopped.".into());
+                        result = Err(crate::lang::t("Printing stopped.").into());
                         break;
                     }
                     SetBkMode(hdc, TRANSPARENT as i32);

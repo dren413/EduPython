@@ -60,14 +60,14 @@ impl EduPythonApp {
 
         let folder = self.projects_folder().or_else(dirs::document_dir);
         let ctx = ctx.clone();
-        let french = crate::lang::french();
+        let lang = crate::lang::current();
         std::thread::spawn(move || {
-            crate::lang::set_french(french);
+            crate::lang::set(lang);
             let mut lines = vec![
                 format!("EduPython {VERSION} · {}", std::env::consts::OS),
                 crate::lang::tr!(
                     "Settings · {} ({})",
-                    "Configuration · {} ({})",
+                    "Configuration · {} ({})", "Einstellungen · {} ({})",
                     if school.setup_error.is_some() {
                         t("Unavailable")
                     } else if school.managed {
@@ -111,7 +111,7 @@ impl EduPythonApp {
             } else {
                 crate::lang::tr!(
                     "Booklet · {} · {pages} pages{}",
-                    "Livret · {} · {pages} pages{}",
+                    "Livret · {} · {pages} pages{}", "Heft · {} · {pages} Seiten{}",
                     school.edition,
                     if verified == Some(true) {
                         t(" · SHA-256 verified")
@@ -131,7 +131,7 @@ impl EduPythonApp {
             );
             lines.push(crate::lang::tr!(
                 "Downloads · {}   Build · {}   Recovery · {} days",
-                "Téléchargements · {}   Compilation · {}   Récupération · {} jours",
+                "Téléchargements · {}   Compilation · {}   Récupération · {} jours", "Downloads · {}   Programme erstellen · {}   Wiederherstellung · {} Tage",
                 if school.allow_downloads { t("Yes") } else { t("No") },
                 if school.allow_build { t("Yes") } else { t("No") },
                 school.recovery_days

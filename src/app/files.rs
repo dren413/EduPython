@@ -14,7 +14,7 @@ impl EduPythonApp {
                 self.error_marker = None;
                 self.dialog = Some(Dialog::Message(crate::lang::tr!(
                     "Reloaded changes from disk in {}. Review them before continuing.",
-                    "Modifications rechargées depuis le disque dans {}. Vérifie-les avant de continuer.",
+                    "Modifications rechargées depuis le disque dans {}. Vérifie-les avant de continuer.", "Änderungen in {} neu von der Festplatte geladen. Prüfe sie, bevor du weitermachst.",
                     names.join(", ")
                 )));
                 false
@@ -31,7 +31,7 @@ impl EduPythonApp {
         self.dialog = Some(if idx == usize::MAX {
             Dialog::Message(crate::lang::tr!(
                 "{reason}\nCheck the project folder or reopen the project.",
-                "{reason}\nVérifie le dossier du projet ou rouvre le projet."
+                "{reason}\nVérifie le dossier du projet ou rouvre le projet.", "{reason}\nPrüfe den Projektordner oder öffne das Projekt erneut."
             ))
         } else {
             Dialog::Conflict {
@@ -84,7 +84,7 @@ impl EduPythonApp {
         let p = self.project.as_mut().unwrap();
         let path = p.path_of(idx);
         let file = &p.files[idx];
-        ui.heading(crate::lang::tr!("Check {}", "Vérifie {}", file.name));
+        ui.heading(crate::lang::tr!("Check {}", "Vérifie {}", "{} prüfen", file.name));
         ui.label(reason.as_str());
         ui.label(crate::lang::t(
             "Your editor contents are still here. Reload discards your edits.",
@@ -116,7 +116,7 @@ impl EduPythonApp {
             {
                 *reason = match create_new(&dest, p.files[idx].text.as_bytes()) {
                     Ok(()) => t("Copy saved. You can now reload the original or keep editing.").into(),
-                    Err(e) => crate::lang::tr!("Choose a new file name. {e}", "Choisis un nouveau nom de fichier. {e}"),
+                    Err(e) => crate::lang::tr!("Choose a new file name. {e}", "Choisis un nouveau nom de fichier. {e}", "Wähle einen neuen Dateinamen. {e}"),
                 };
             }
             if ui.button(crate::lang::t("Reload from disk")).clicked() {
@@ -190,7 +190,7 @@ impl EduPythonApp {
         let name = if names.len() == 1 {
             names[0].trim_end_matches(".py").to_string()
         } else if p.loose {
-            "Exercises".into()
+            t("Exercises").into()
         } else {
             p.name()
         };
@@ -216,7 +216,7 @@ impl EduPythonApp {
                 match atomic_write(&dest, &bytes) {
                     Ok(()) => self.info(crate::lang::tr!(
                         "Assignment saved ({} files).",
-                        "Devoir enregistré ({} fichiers).",
+                        "Devoir enregistré ({} fichiers).", "Abgabe gespeichert ({} Dateien).",
                         files.len()
                     )),
                     Err(e) => self.error(e.to_string()),
@@ -241,7 +241,7 @@ impl EduPythonApp {
                 Ok(()) => self.info(crate::lang::t("PDF saved.")),
                 Err(e) => self.error(crate::lang::tr!(
                     "Could not save the PDF: {e}",
-                    "Impossible d’enregistrer le PDF. {e}"
+                    "Impossible d’enregistrer le PDF. {e}", "Das PDF konnte nicht gespeichert werden: {e}"
                 )),
             }
         } else {

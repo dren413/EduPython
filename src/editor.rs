@@ -387,7 +387,7 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
                             let detail = crate::lang::python_message(&e.message);
                             let line = e.line;
                             let col = e.column;
-                            let location = crate::lang::tr!("Line {line}, column {col}", "Ligne {line}, colonne {col}");
+                            let location = crate::lang::tr!("Line {line}, column {col}", "Ligne {line}, colonne {col}", "Zeile {line}, Spalte {col}");
                             egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), id.with("syntax"), egui::PopupAnchor::Pointer)
                                 .show(|ui| {
                                     ui.strong(location);

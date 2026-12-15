@@ -1,30 +1,79 @@
 //! Translate interface strings on the GUI thread. Python errors retain their original text.
 use std::cell::Cell;
-thread_local! { static FRENCH: Cell<bool> = const { Cell::new(false) }; }
-pub fn set_french(value: bool) {
-    FRENCH.set(value);
+
+mod de;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lang {
+    #[default]
+    En,
+    Fr,
+    De,
 }
-pub fn french() -> bool {
-    FRENCH.get()
+
+impl Lang {
+    /// Every language with the name shown in the menus.
+    pub const ALL: [(Lang, &'static str); 3] = [(Lang::En, "English"), (Lang::Fr, "Français"), (Lang::De, "Deutsch")];
+
+    /// The code used in settings files.
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::Fr => "fr",
+            Lang::De => "de",
+        }
+    }
+
+    /// From a code or name in a settings file. `None` if empty or unknown.
+    pub fn parse(s: &str) -> Option<Lang> {
+        match s.trim().to_lowercase().as_str() {
+            "en" | "english" => Some(Lang::En),
+            "fr" | "french" | "français" | "francais" => Some(Lang::Fr),
+            "de" | "german" | "deutsch" => Some(Lang::De),
+            _ => None,
+        }
+    }
+}
+
+thread_local! { static LANG: Cell<Lang> = const { Cell::new(Lang::En) }; }
+pub fn set(value: Lang) {
+    LANG.set(value);
+}
+pub fn current() -> Lang {
+    LANG.get()
+}
+
+/// The text in the current language.
+pub fn pick<T>(en: T, fr: T, de: T) -> T {
+    match current() {
+        Lang::En => en,
+        Lang::Fr => fr,
+        Lang::De => de,
+    }
 }
 
 /// Keep dynamic values out of the translation key. Rust checks the
-/// placeholders in both languages and evaluates only the selected branch.
+/// placeholders in every language and evaluates only the selected branch.
 macro_rules! tr {
-    ($en:literal, $fr:literal $(, $arg:expr)* $(,)?) => {
-        if $crate::lang::french() {
-            format!($fr $(, $arg)*)
-        } else {
-            format!($en $(, $arg)*)
+    ($en:literal, $fr:literal, $de:literal $(, $arg:expr)* $(,)?) => {
+        match $crate::lang::current() {
+            $crate::lang::Lang::En => format!($en $(, $arg)*),
+            $crate::lang::Lang::Fr => format!($fr $(, $arg)*),
+            $crate::lang::Lang::De => format!($de $(, $arg)*),
         }
     };
 }
 pub(crate) use tr;
 
 pub fn t(label: &str) -> &str {
-    if !FRENCH.get() {
-        return label;
+    match current() {
+        Lang::En => label,
+        Lang::Fr => french(label),
+        Lang::De => de::label(label),
     }
+}
+
+fn french(label: &str) -> &str {
     match label {
         "File" => "Fichier",
         "Edit" => "Édition",
@@ -467,113 +516,144 @@ pub fn t(label: &str) -> &str {
         }
         "Syntax check unavailable" => "Vérification de la syntaxe indisponible",
         "Unreachable code" => "Code inaccessible",
+        "Console" => "Console",
+        "Language" => "Langue",
+        "e.g. player.py" => "p. ex. joueur.py",
+        "Exercises" => "Exercices",
+        "SVG image" => "Image SVG",
+        "No printer was chosen." => "Aucune imprimante sélectionnée.",
+        "The printer did not accept the document." => "L’imprimante a refusé le document.",
+        "Printing stopped." => "Impression interrompue.",
+        "EduPython crashed" => "EduPython a planté",
+        "Sorry, EduPython hit an error and has to close." => "Désolé, EduPython a rencontré une erreur et doit se fermer.",
+        "Press Enter to close this window..." => "Appuie sur Entrée pour fermer cette fenêtre...",
         _ => label,
     }
 }
 
 pub fn unreachable_hint(reason: &crate::python::ExitReason) -> &'static str {
     use crate::python::ExitReason::*;
-    let (en, fr) = match reason {
+    let (en, fr, de) = match reason {
         Return => (
             "The function ends at return. This statement will never run.",
             "La fonction se termine avec return. Cette instruction ne sera jamais exécutée.",
+            "Die Funktion endet bei return. Diese Anweisung wird nie ausgeführt.",
         ),
         Break => (
             "break exits the loop before this statement can run.",
             "break quitte la boucle avant que cette instruction puisse être exécutée.",
+            "break verlässt die Schleife, bevor diese Anweisung ausgeführt werden kann.",
         ),
         Continue => (
             "continue skips the rest of this iteration of the loop.",
             "continue passe à l’itération suivante sans exécuter la suite du bloc.",
+            "continue überspringt den Rest dieses Schleifendurchlaufs.",
         ),
         Raise => (
             "raise triggers an exception, so Python skips the rest of this block.",
             "raise déclenche une exception. Python saute la suite de ce bloc.",
+            "raise löst eine Ausnahme aus. Python überspringt den Rest dieses Blocks.",
         ),
         Branches => (
             "Every branch of this condition leaves this block, so this statement will never run.",
             "Chaque branche de cette condition quitte ce bloc. Cette instruction ne sera jamais exécutée.",
+            "Jeder Zweig dieser Bedingung verlässt den Block. Diese Anweisung wird nie ausgeführt.",
         ),
     };
-    if french() { fr } else { en }
+    pick(en, fr, de)
 }
 
 pub fn hint(message: &str) -> Option<&'static str> {
     let message = message.trim();
-    let (en, fr) = match message.split(':').next()? {
+    let (en, fr, de) = match message.split(':').next()? {
         "IndentationError" if message.contains("expected an indented block") => (
             "Place the cursor before the first word of the line after the colon and press Tab to indent it.",
             "Place le curseur avant le premier mot de la ligne qui suit les deux-points et appuie sur Tab pour la décaler vers la droite.",
+            "Setze den Cursor vor das erste Wort der Zeile nach dem Doppelpunkt und drücke Tab, um sie einzurücken.",
         ),
         "IndentationError" if message.contains("unexpected indent") => (
             "Press Shift+Tab on this line to move it one level to the left.",
             "Appuie sur Maj+Tab sur cette ligne pour la décaler d’un niveau vers la gauche.",
+            "Drücke in dieser Zeile Umschalt+Tab, um sie eine Stufe nach links zu rücken.",
         ),
         "IndentationError" => (
             "Align this line with the others in the same block. Use Tab to indent and Shift+Tab to move back.",
             "Aligne cette ligne avec les autres lignes du même bloc. Utilise Tab pour aller vers la droite et Maj+Tab pour revenir vers la gauche.",
+            "Richte diese Zeile an den anderen Zeilen im selben Block aus. Tab rückt ein, Umschalt+Tab rückt aus.",
         ),
         "TabError" => (
             "Remove the indentation on the affected lines, then use Tab in EduPython to indent them again.",
             "Supprime le retrait des lignes concernées, puis utilise Tab dans EduPython pour les indenter à nouveau.",
+            "Entferne die Einrückung der betroffenen Zeilen und rücke sie dann mit Tab in EduPython neu ein.",
         ),
         // The parser marks where it got stuck. Preserve any more precise
         // diagnosis it supplied without adding a speculative second hint.
         "SyntaxError" if message == "SyntaxError: invalid syntax" => (
             "The marker shows where Python got stuck. Read the statement from the beginning. The mistake may be before the marker.",
             "Le repère indique où Python a bloqué. Relis l’instruction depuis le début. L’erreur peut se trouver avant le repère.",
+            "Die Markierung zeigt, wo Python nicht weiterkam. Lies die Anweisung von Anfang an. Der Fehler kann vor der Markierung liegen.",
         ),
         "NameError" | "UnboundLocalError" => (
             "Check spelling and capitals. Give the variable a value before using it.",
             "Vérifie les majuscules et donne une valeur à la variable avant de l’utiliser.",
+            "Prüfe Schreibweise und Großbuchstaben. Gib der Variable einen Wert, bevor du sie verwendest.",
         ),
         "IndexError" => (
             "The first index is 0. The last is len(sequence) - 1.",
             "Le premier indice est 0. Le dernier est len(sequence) - 1.",
+            "Der erste Index ist 0. Der letzte ist len(sequence) - 1.",
         ),
         "TypeError" => (
             "Check the types. input() returns text, even when you enter a number.",
             "Vérifie les types. input() renvoie du texte, même si tu tapes un nombre.",
+            "Prüfe die Typen. input() liefert Text, auch wenn du eine Zahl eingibst.",
         ),
         "ValueError" => (
             "Check the value you entered and any conversion such as int() or float().",
             "Vérifie la valeur saisie et les conversions comme int() ou float().",
+            "Prüfe den eingegebenen Wert und Umwandlungen wie int() oder float().",
         ),
         "ZeroDivisionError" => (
             "Check whether the divisor can be zero.",
             "Vérifie si le diviseur peut être zéro.",
+            "Prüfe, ob der Divisor null sein kann.",
         ),
         "FileNotFoundError" => (
             "Check the file name and the folder of your running script.",
             "Vérifie le nom du fichier et le dossier du script exécuté.",
+            "Prüfe den Dateinamen und den Ordner des laufenden Programms.",
         ),
         "AttributeError" => (
             "Check the object's type and the spelling of the attribute or method.",
             "Vérifie le type de l’objet et le nom de l’attribut ou de la méthode.",
+            "Prüfe den Typ des Objekts und die Schreibweise des Attributs oder der Methode.",
         ),
         "ModuleNotFoundError" | "ImportError" => (
             "Check the module name and the Python interpreter you selected.",
             "Vérifie le nom du module et l’interpréteur Python sélectionné.",
+            "Prüfe den Namen des Moduls und den ausgewählten Python-Interpreter.",
         ),
         "KeyError" => (
             "Check that this key exists in the dictionary.",
             "Vérifie que cette clé existe dans le dictionnaire.",
+            "Prüfe, ob dieser Schlüssel im Dictionary vorhanden ist.",
         ),
         "RecursionError" => (
             "Check when your function stops calling itself.",
             "Vérifie la condition qui arrête les appels récursifs.",
+            "Prüfe, wann deine Funktion aufhört, sich selbst aufzurufen.",
         ),
         _ => return None,
     };
-    Some(if FRENCH.get() { fr } else { en })
+    Some(pick(en, fr, de))
 }
 
 #[test]
 fn only_generic_syntax_errors_need_a_reading_hint() {
-    for fr in [false, true] {
-        set_french(fr);
+    for (lang, _) in Lang::ALL {
+        set(lang);
         let advice = hint("SyntaxError: invalid syntax\n").unwrap();
-        assert!(advice.contains(if fr { "avant le repère" } else { "before the marker" }));
+        assert!(advice.contains(pick("before the marker", "avant le repère", "vor der Markierung")));
         for detail in [
             "expected ':'",
             "invalid syntax. Perhaps you forgot a comma?",
@@ -584,33 +664,33 @@ fn only_generic_syntax_errors_need_a_reading_hint() {
         ] {
             let message = format!("SyntaxError: {detail}");
             assert_eq!(hint(&message), None);
-            if !fr || detail == "a future parser diagnostic" {
+            if lang == Lang::En || detail == "a future parser diagnostic" {
                 assert_eq!(python_message(&message), message);
             }
         }
     }
-    set_french(false);
+    set(Lang::En);
 }
 
 #[test]
 fn indentation_hints_follow_the_editor_keys() {
-    for (fr, back) in [(false, "Shift+Tab"), (true, "Maj+Tab")] {
-        set_french(fr);
+    for (lang, back) in [(Lang::En, "Shift+Tab"), (Lang::Fr, "Maj+Tab"), (Lang::De, "Umschalt+Tab")] {
+        set(lang);
         let missing = hint("IndentationError: expected an indented block after 'if' statement on line 1").unwrap();
         assert!(missing.contains("Tab") && !missing.contains(back));
         assert!(hint("IndentationError: unexpected indent").unwrap().contains(back));
         assert!(hint("IndentationError: unindent does not match any outer indentation level").unwrap().contains(back));
         assert!(hint("TabError: inconsistent use of tabs and spaces in indentation").unwrap().contains("Tab"));
     }
-    set_french(false);
+    set(Lang::En);
 }
 
 #[test]
 fn language_changes_hints_and_labels() {
-    set_french(true);
+    set(Lang::Fr);
     assert_eq!(t("Run"), "Exécuter");
     assert!(hint("NameError: n").unwrap().contains("Vérifie"));
-    set_french(false);
+    set(Lang::En);
     assert_eq!(t("Run"), "Run");
     assert!(hint("NameError: n").unwrap().contains("Check"));
 }
@@ -619,24 +699,29 @@ fn language_changes_hints_and_labels() {
 /// paths and custom exception text intact for copying and troubleshooting.
 pub fn python_message(message: &str) -> std::borrow::Cow<'_, str> {
     use std::borrow::Cow;
-    if !french() {
+    let lang = current();
+    if lang == Lang::En {
         return Cow::Borrowed(message);
     }
     if message == "Traceback (most recent call last):" {
-        return Cow::Borrowed("Trace des appels (appel le plus récent en dernier)");
+        return Cow::Borrowed(pick(message, "Trace des appels (appel le plus récent en dernier)", "Aufrufverlauf (letzter Aufruf zuletzt)"));
     }
     if let Some((path, rest)) = message
         .strip_prefix("  File \"")
         .and_then(|line| line.split_once("\", line "))
     {
-        return Cow::Owned(format!(
-            "  Fichier « {path} », ligne {}",
-            rest.replacen(", in ", ", dans ", 1)
-        ));
+        return Cow::Owned(if lang == Lang::De {
+            format!("  Datei „{path}“, Zeile {rest}")
+        } else {
+            format!("  Fichier « {path} », ligne {}", rest.replacen(", in ", ", dans ", 1))
+        });
     }
     let Some((kind, detail)) = message.split_once(": ") else {
         return Cow::Borrowed(message);
     };
+    if lang == Lang::De {
+        return de::diagnostic(kind, detail).map_or(Cow::Borrowed(message), |de| Cow::Owned(format!("{kind}: {de}")));
+    }
     let fr = match (kind, detail) {
         ("SyntaxError", "invalid syntax") => "Syntaxe incorrecte".into(),
         ("SyntaxError", "invalid syntax. Perhaps you forgot a comma?") => {
@@ -734,7 +819,7 @@ pub fn python_message(message: &str) -> std::borrow::Cow<'_, str> {
 
 #[test]
 fn french_dialogs_and_errors_preserve_identifiers_and_code() {
-    set_french(true);
+    set(Lang::Fr);
     assert_eq!(t("About EduPython"), "À propos d’EduPython");
     assert_eq!(t("Undo / redo"), "Annuler ou rétablir");
     assert_eq!(
@@ -762,9 +847,54 @@ fn french_dialogs_and_errors_preserve_identifiers_and_code() {
         python_message("ValueError: my custom error"),
         "ValueError: my custom error"
     );
-    set_french(false);
+    set(Lang::En);
     assert_eq!(
         python_message("ZeroDivisionError: division by zero"),
         "ZeroDivisionError: division by zero"
     );
+}
+
+#[test]
+fn german_covers_every_french_label() {
+    let keys = |source: &'static str| -> Vec<&'static str> {
+        source.lines()
+            .filter_map(|l| l.strip_prefix("        \"").and_then(|l| l.split_once("\" =>")).map(|(key, _)| key))
+            .filter(|key| !key.contains("\" "))
+            .collect()
+    };
+    let french_table = include_str!("lang.rs").split_once("fn french(").unwrap().1.split_once("\n}").unwrap().0;
+    let german_table = include_str!("lang/de.rs").split_once("\n}").unwrap().0;
+    let (fr, de) = (keys(french_table), keys(german_table));
+    assert!(fr.len() > 300);
+    assert_eq!(fr, de);
+}
+
+#[test]
+fn german_labels_hints_and_diagnostics() {
+    set(Lang::De);
+    assert_eq!(t("Run"), "Ausführen");
+    assert_eq!(t("not a label"), "not a label");
+    for (en, de) in [
+        ("ZeroDivisionError: division by zero", "ZeroDivisionError: Division durch null"),
+        ("NameError: name 'âge' is not defined", "NameError: Der Name 'âge' ist nicht definiert"),
+        ("NameError: name 'pint' is not defined. Did you mean: 'print'?", "NameError: Der Name 'pint' ist nicht definiert. Meintest du 'print'?"),
+        ("SyntaxError: '(' was never closed", "SyntaxError: '(' wurde nicht geschlossen"),
+        ("AttributeError: 'Ball' object has no attribute 'x'", "AttributeError: 'Ball' hat kein Attribut 'x'"),
+        ("  File \"a.py\", line 3, in f", "  Datei „a.py“, Zeile 3, in f"),
+        ("ValueError: my custom error", "ValueError: my custom error"),
+        ("SyntaxError: 'return' outside function", "SyntaxError: 'return' outside function"),
+    ] {
+        assert_eq!(python_message(en), de);
+    }
+    assert!(hint("KeyError: 'a'").unwrap().contains("Schlüssel"));
+    set(Lang::En);
+}
+
+#[test]
+fn language_codes_and_names() {
+    for (lang, name) in Lang::ALL {
+        assert_eq!((Lang::parse(lang.code()), Lang::parse(name)), (Some(lang), Some(lang)));
+    }
+    assert_eq!(Lang::parse(" FR "), Some(Lang::Fr));
+    assert_eq!((Lang::parse(""), Lang::parse("xx"), Lang::default()), (None, None, Lang::En));
 }

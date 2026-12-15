@@ -34,6 +34,8 @@ title = Reference
 
 [display]
 show_paths = no
+; en, fr or de (English by default)
+language = fr
 
 [projects]
 folder = H:\Documents

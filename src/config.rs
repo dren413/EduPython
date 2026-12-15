@@ -83,6 +83,8 @@ pub struct SchoolConfig {
     pub booklet_title: String,
     /// Show file paths (interpreter, package folders, the ini) to pupils.
     pub show_paths: bool,
+    /// Interface language until the user picks one (`None`: English).
+    pub language: Option<crate::lang::Lang>,
     /// Folder offered for new projects and in "Open Project" (e.g. `H:\Documents`).
     pub projects_folder: Option<PathBuf>,
 }
@@ -112,6 +114,7 @@ impl Default for SchoolConfig {
             booklet: None,
             booklet_title: "Booklet".into(),
             show_paths: true,
+            language: None,
             projects_folder: None,
         }
     }
@@ -270,6 +273,7 @@ impl SchoolConfig {
                 ("school", "identified_print") => cfg.identified_print = parse_bool(value, false),
                 ("school", "recovery_days") => cfg.recovery_days = value.parse::<u32>().unwrap_or(0).min(30),
                 ("school", "profile") => cfg.profile = value.to_ascii_lowercase(),
+                ("display", "language") => cfg.language = crate::lang::Lang::parse(value),
                 ("display", "show_paths") => cfg.show_paths = parse_bool(value, cfg.show_paths),
                 ("projects", "folder") if !value.is_empty() => cfg.projects_folder = Some(resolve_path(value, &base)),
                 _ => {}
@@ -425,6 +429,8 @@ packages = pygame
 
 [display]
 show_paths = yes
+; Language until you choose one in the app: en, fr or de.
+; language = fr
 
 [projects]
 ; Folder offered for new projects. A folder you choose in the app is remembered and wins.
@@ -607,4 +613,15 @@ fn a_missing_booklet_only_blocks_when_an_exact_one_is_required() {
     let cfg = load("[booklet]\nfile=ref.pdf\ntitle=Reference", Some(&missing));
     assert_eq!((cfg.booklet, cfg.booklet_title.as_str()), (Some(dir.path().join("ref.pdf")), "Reference"));
     assert!(load("[school]\nprofile=exam\n[booklet]\nfile=ref.pdf", Some(&missing)).booklet_blocked());
+}
+
+#[test]
+fn interface_language_from_the_ini() {
+    use crate::lang::Lang;
+    let parse = |s: &str| SchoolConfig::parse(s, Path::new("test.ini")).language;
+    assert_eq!(parse("[display]\nlanguage = de"), Some(Lang::De));
+    assert_eq!(parse("[display]\nlanguage = \"Français\""), Some(Lang::Fr));
+    for missing in ["", "[display]\nlanguage =", "[display]\nlanguage = xx"] {
+        assert_eq!(parse(missing), None);
+    }
 }

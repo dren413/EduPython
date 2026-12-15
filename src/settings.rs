@@ -14,7 +14,11 @@ pub struct Settings {
     pub show_uml: bool,
     pub script_uml: bool,
     pub script_booklet: bool,
-    pub french: bool,
+    /// Language the user chose (`en`, `fr`, `de`). Empty: the one from the ini, else English.
+    pub language: String,
+    /// Read once from older settings files; replaced by `language`.
+    #[serde(skip_serializing)]
+    french: bool,
     pub layout: String,
     pub show_booklet: bool,
     /// Dotted grid behind the UML diagram.
@@ -67,6 +71,7 @@ impl Default for Settings {
             show_uml: true,
             script_uml: false,
             script_booklet: true,
+            language: String::new(),
             french: false,
             layout: "auto".into(),
             show_booklet: true,
@@ -95,8 +100,16 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    /// The user's own choice, then the ini, then English.
+    pub fn lang(&self, ini: Option<crate::lang::Lang>) -> crate::lang::Lang {
+        crate::lang::Lang::parse(&self.language).or(ini).unwrap_or_default()
+    }
+
     fn from_json(json: &str) -> Option<Self> {
         let mut s: Settings = serde_json::from_str(json).ok()?;
+        if s.french && s.language.is_empty() {
+            s.language = crate::lang::Lang::Fr.code().into();
+        }
         // A hand-edited or older settings file may hold longer lists.
         s.recent_projects.truncate(MAX_RECENT);
         s.recent_files.truncate(MAX_RECENT);
@@ -203,5 +216,21 @@ mod tests {
         let json = serde_json::json!({ "recent_projects": long, "recent_files": long }).to_string();
         let s = Settings::from_json(&json).unwrap();
         assert_eq!((s.recent_projects.len(), s.recent_files.len()), (MAX_RECENT, MAX_RECENT));
+    }
+
+    #[test]
+    fn language_choice_wins_over_the_ini_and_defaults_to_english() {
+        use crate::lang::Lang;
+        let lang = |json: &str, ini| Settings::from_json(json).unwrap().lang(ini);
+        assert_eq!(lang("{}", None), Lang::En);
+        assert_eq!(lang("{}", Some(Lang::De)), Lang::De);
+        assert_eq!(lang(r#"{"language": "en"}"#, Some(Lang::De)), Lang::En);
+        assert_eq!(lang(r#"{"language": "xx"}"#, Some(Lang::Fr)), Lang::Fr);
+        // Settings written before German existed.
+        assert_eq!(lang(r#"{"french": true}"#, None), Lang::Fr);
+        assert_eq!(lang(r#"{"french": false}"#, Some(Lang::Fr)), Lang::Fr);
+        let saved = serde_json::to_string(&Settings::from_json(r#"{"french": true}"#).unwrap()).unwrap();
+        assert!(!saved.contains("french"));
+        assert_eq!(lang(&saved, None), Lang::Fr);
     }
 }

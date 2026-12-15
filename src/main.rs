@@ -60,13 +60,13 @@ fn install_crash_log() {
             std::fs::write(p, &msg).is_ok()
         });
         let where_ = match (&path, written) {
-            (Some(p), true) => format!("\n\nDetails were saved to:\n{}", p.display()),
+            (Some(p), true) => lang::tr!("\n\nDetails were saved to:\n{}", "\n\nLes détails sont enregistrés dans :\n{}", "\n\nDetails wurden gespeichert in:\n{}", p.display()),
             _ => String::new(),
         };
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title("EduPython crashed")
-            .set_description(format!("Sorry, EduPython hit an error and has to close.\n\n{info}{where_}"))
+            .set_title(lang::t("EduPython crashed"))
+            .set_description(format!("{}\n\n{info}{where_}", lang::t("Sorry, EduPython hit an error and has to close.")))
             .show();
     }));
 }

@@ -181,7 +181,13 @@ fn crash_recovery_skips_live_windows_and_never_overwrites() {
     first.tick(Some(&p), &eframe::egui::Context::default());
     assert!(Recovery::open(dir.path(), 1).unwrap().pending().is_none());
     drop(first);
-    let mut after = Recovery::open(dir.path(), 1).unwrap();
+    // A process started by a parallel test can inherit the lock for a moment.
+    let start = Instant::now();
+    let mut after = loop {
+        let after = Recovery::open(dir.path(), 1).unwrap();
+        if after.pending().is_some() || start.elapsed() > Duration::from_secs(5) { break after; }
+        std::thread::sleep(Duration::from_millis(10));
+    };
     assert_eq!(after.pending().unwrap().text, "draft");
     assert!(after.resolve(Some(&path)).is_err());
     let copy = dir.path().join("restored.py");

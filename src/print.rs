@@ -195,7 +195,7 @@ fn draw_page(c: &mut impl Canvas, page_w: f32, page: &Page, files: &[PrintFile],
     c.text(MARGIN_X, top + 10.5, Font::HeadBold, black, &fit_path(&path, max_chars));
     let meta = if info.user.is_empty() { info.date.clone() } else { format!("{}  ·  {}", info.user, info.date) };
     c.text(MARGIN_X, top + 24.0, Font::Head, gray, &meta);
-    c.text_right(right, top + 24.0, Font::Head, gray, &format!("Page {number} / {total}"));
+    c.text_right(right, top + 24.0, Font::Head, gray, &crate::lang::tr!("Page {number} / {total}", "Page {number} / {total}", "Seite {number} / {total}"));
     c.hline(MARGIN_X, right, top + 30.0, light);
 
     let code_x = MARGIN_X + NUM_COLS as f32 * CHAR_W;
@@ -397,12 +397,12 @@ fn print_linux(pdf: &[u8], title: &str) -> Result<bool, String> {
     let dir = std::env::temp_dir().join("EduPython");
     // A new file each time: the viewer may still have the last one open.
     let path = dir.join(format!("{title}_{}.pdf", chrono::Local::now().format("%H%M%S")));
-    std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, pdf)).map_err(|e| crate::lang::tr!("Could not create the PDF: {e}", "Impossible de créer le PDF. {e}"))?;
+    std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, pdf)).map_err(|e| crate::lang::tr!("Could not create the PDF: {e}", "Impossible de créer le PDF. {e}", "Das PDF konnte nicht erstellt werden: {e}"))?;
     std::process::Command::new("xdg-open")
         .arg(&path)
         .spawn()
         .map(|_| true)
-        .map_err(|e| crate::lang::tr!("Could not open the PDF viewer ({e}). Use File > Export as PDF instead.", "Impossible d’ouvrir le lecteur PDF ({e}). Utilise Fichier > Exporter en PDF."))
+        .map_err(|e| crate::lang::tr!("Could not open the PDF viewer ({e}). Use File > Export as PDF instead.", "Impossible d’ouvrir le lecteur PDF ({e}). Utilise Fichier > Exporter en PDF.", "Der PDF-Betrachter konnte nicht geöffnet werden ({e}). Verwende Datei > Als PDF exportieren."))
 }
 
 /// macOS: let PDFKit print our PDF with the standard print panel.

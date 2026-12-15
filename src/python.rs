@@ -271,7 +271,7 @@ pub fn detect(cfg: &SchoolConfig, custom: Option<&str>) -> PythonInfo {
                         found = Some((c, Source::Bundled, v));
                         break;
                     }
-                    bundled_error = Some(crate::lang::tr!("{} does not start (blocked by antivirus?)", "{} ne démarre pas. Vérifie l’antivirus.", c.display()));
+                    bundled_error = Some(crate::lang::tr!("{} does not start (blocked by antivirus?)", "{} ne démarre pas. Vérifie l’antivirus.", "{} startet nicht (vom Virenscanner blockiert?)", c.display()));
                 }
             }
             Err(e) => bundled_error = Some(e),
@@ -371,7 +371,7 @@ fn compile_within(exec: &PythonExec, text: &str, live: bool, limit: Duration) ->
 pub fn syntax_check(exec: &PythonExec, text: &str) -> Result<(), String> {
     if let Some(issue) = compile_source(exec, text, false)?.error {
         let detail = crate::lang::python_message(&issue.message);
-        return Err(crate::lang::tr!("No code changed. Check the Python syntax. {detail}", "Le code reste inchangé. Vérifie la syntaxe Python. {detail}"));
+        return Err(crate::lang::tr!("No code changed. Check the Python syntax. {detail}", "Le code reste inchangé. Vérifie la syntaxe Python. {detail}", "Der Code wurde nicht geändert. Prüfe die Python-Syntax. {detail}"));
     }
     Ok(())
 }
@@ -379,15 +379,15 @@ pub fn syntax_check(exec: &PythonExec, text: &str) -> Result<(), String> {
 /// Check a user-entered interpreter path.
 pub fn validate(command: &str) -> Result<String, String> {
     probe(&PythonExec::new(command.trim()))
-        .ok_or_else(|| crate::lang::tr!("'{}' is not a working Python 3 interpreter.", "« {} » ne fonctionne pas comme interpréteur Python 3.", command.trim()))
+        .ok_or_else(|| crate::lang::tr!("'{}' is not a working Python 3 interpreter.", "« {} » ne fonctionne pas comme interpréteur Python 3.", "„{}“ ist kein funktionierender Python-3-Interpreter.", command.trim()))
 }
 
 /// Detect in the background so the window opens instantly.
 pub fn detect_async(cfg: SchoolConfig, custom: Option<String>, ctx: eframe::egui::Context) -> Receiver<PythonInfo> {
     let (tx, rx) = channel();
-    let french = crate::lang::french();
+    let lang = crate::lang::current();
     thread::spawn(move || {
-        crate::lang::set_french(french);
+        crate::lang::set(lang);
         let info = detect(&cfg, custom.as_deref());
         let _ = tx.send(info);
         ctx.request_repaint();
@@ -493,7 +493,7 @@ impl Runner {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
-        let mut child = cmd.spawn().map_err(|e| crate::lang::tr!("Could not start Python ({}): {e}", "Impossible de démarrer Python ({}). {e}", exec.display()))?;
+        let mut child = cmd.spawn().map_err(|e| crate::lang::tr!("Could not start Python ({}): {e}", "Impossible de démarrer Python ({}). {e}", "Python konnte nicht gestartet werden ({}): {e}", exec.display()))?;
 
         #[cfg(windows)]
         let job = windows_job(&child);

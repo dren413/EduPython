@@ -10,7 +10,7 @@ pub fn archive(files: &[PrintFile]) -> Result<Vec<u8>, String> {
     for f in files {
         let name = f.path.file_name().and_then(|n| n.to_str()).ok_or(crate::lang::t("Invalid file name"))?;
         if name.contains(['/', '\\', ':']) || !name.to_lowercase().ends_with(".py") || !names.insert(name.to_lowercase()) {
-            return Err(crate::lang::tr!("Select Python files with unique names. Check {name}.", "Chaque fichier Python doit avoir un nom distinct. Vérifie {name}."));
+            return Err(crate::lang::tr!("Select Python files with unique names. Check {name}.", "Chaque fichier Python doit avoir un nom distinct. Vérifie {name}.", "Wähle Python-Dateien mit unterschiedlichen Namen. Prüfe {name}."));
         }
         zip.start_file(name, SimpleFileOptions::default())
             .map_err(|e| e.to_string())?;

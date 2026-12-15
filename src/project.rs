@@ -145,7 +145,7 @@ pub fn is_python_file(path: &Path) -> bool {
 }
 
 pub fn read_source(path: &Path) -> Result<String, String> {
-    let text = fs::read_to_string(path).map_err(|e| crate::lang::tr!("Could not read {}: {e}", "Impossible de lire {}. {e}", path.display()))?;
+    let text = fs::read_to_string(path).map_err(|e| crate::lang::tr!("Could not read {}: {e}", "Impossible de lire {}. {e}", "{} konnte nicht gelesen werden: {e}", path.display()))?;
     Ok(text.trim_start_matches('\u{feff}').replace("\r\n", "\n"))
 }
 
@@ -219,7 +219,7 @@ pub fn python_file_name(name: &str) -> Result<String, String> {
     }
     // A file named like a library hides it: `import pygame` would load pygame.py.
     if SHADOWED_MODULES.contains(&stem.to_lowercase().as_str()) {
-        return Err(crate::lang::tr!("{n} would hide Python's {stem} library. Please choose another name.", "{n} masquerait la bibliothèque Python {stem}. Choisis un autre nom."));
+        return Err(crate::lang::tr!("{n} would hide Python's {stem} library. Please choose another name.", "{n} masquerait la bibliothèque Python {stem}. Choisis un autre nom.", "{n} würde die Python-Bibliothek {stem} verdecken. Wähle einen anderen Namen."));
     }
     Ok(n)
 }
@@ -233,10 +233,10 @@ pub fn create_python_file(folder: &Path, name: &str, template: Template) -> Resu
     }
     let path = folder.join(&name);
     if path.exists() {
-        return Err(crate::lang::tr!("'{name}' already exists there. Choose another name, or open it with Open Python File.", "« {name} » existe déjà. Choisis un autre nom ou utilise « Ouvrir un fichier Python »."));
+        return Err(crate::lang::tr!("'{name}' already exists there. Choose another name, or open it with Open Python File.", "« {name} » existe déjà. Choisis un autre nom ou utilise « Ouvrir un fichier Python ».", "„{name}“ gibt es dort bereits. Wähle einen anderen Namen oder verwende „Python-Datei öffnen“."));
     }
-    fs::create_dir_all(folder).map_err(|e| crate::lang::tr!("Could not create the folder: {e}", "Impossible de créer le dossier. {e}"))?;
-    create_new(&path, template.code().as_bytes()).map_err(|e| crate::lang::tr!("Could not create {name}: {e}", "Impossible de créer {name}. {e}"))?;
+    fs::create_dir_all(folder).map_err(|e| crate::lang::tr!("Could not create the folder: {e}", "Impossible de créer le dossier. {e}", "Der Ordner konnte nicht erstellt werden: {e}"))?;
+    create_new(&path, template.code().as_bytes()).map_err(|e| crate::lang::tr!("Could not create {name}: {e}", "Impossible de créer {name}. {e}", "{name} konnte nicht erstellt werden: {e}"))?;
     Ok(path)
 }
 
@@ -255,11 +255,11 @@ impl Project {
         let file_name = if template.asks_file_name() { python_file_name(file)? } else { String::new() };
         let dir = parent.join(&name);
         if dir.exists() {
-            return Err(crate::lang::tr!("A folder named '{name}' already exists there.", "Un dossier nommé « {name} » existe déjà ici."));
+            return Err(crate::lang::tr!("A folder named '{name}' already exists there.", "Un dossier nommé « {name} » existe déjà ici.", "Einen Ordner namens „{name}“ gibt es dort bereits."));
         }
-        fs::create_dir_all(parent).and_then(|_| fs::create_dir(&dir)).map_err(|e| crate::lang::tr!("Could not create the folder: {e}", "Impossible de créer le dossier. {e}"))?;
+        fs::create_dir_all(parent).and_then(|_| fs::create_dir(&dir)).map_err(|e| crate::lang::tr!("Could not create the folder: {e}", "Impossible de créer le dossier. {e}", "Der Ordner konnte nicht erstellt werden: {e}"))?;
         for (file, content) in template.files(&file_name) {
-            create_new(&dir.join(&file), content.as_bytes()).map_err(|e| crate::lang::tr!("Could not write {file}: {e}", "Impossible d’écrire dans {file}. {e}"))?;
+            create_new(&dir.join(&file), content.as_bytes()).map_err(|e| crate::lang::tr!("Could not write {file}: {e}", "Impossible d’écrire dans {file}. {e}", "{file} konnte nicht geschrieben werden: {e}"))?;
         }
         let mut p = Project::open(&dir)?;
         p.meta_dirty = true;
@@ -269,7 +269,7 @@ impl Project {
 
     pub fn open(dir: &Path) -> Result<Project, String> {
         if !dir.is_dir() {
-            return Err(crate::lang::tr!("'{}' is not a folder.", "« {} » n’est pas un dossier.", dir.display()));
+            return Err(crate::lang::tr!("'{}' is not a folder.", "« {} » n’est pas un dossier.", "„{}“ ist kein Ordner.", dir.display()));
         }
         let meta: Meta = fs::read_to_string(dir.join(META_FILE))
             .ok()
@@ -277,7 +277,7 @@ impl Project {
             .unwrap_or_default();
 
         let mut names: Vec<String> = fs::read_dir(dir)
-            .map_err(|e| crate::lang::tr!("Could not read the folder: {e}", "Impossible de lire le dossier. {e}"))?
+            .map_err(|e| crate::lang::tr!("Could not read the folder: {e}", "Impossible de lire le dossier. {e}", "Der Ordner konnte nicht gelesen werden: {e}"))?
             .filter_map(|e| e.ok())
             .filter(|e| e.path().is_file())
             .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -385,7 +385,7 @@ impl Project {
             return Ok(i);
         }
         if !self.closed.iter().any(|f| f.name == name) {
-            return Err(crate::lang::tr!("Project file {name} is unavailable.", "Le fichier du projet {name} est indisponible."));
+            return Err(crate::lang::tr!("Project file {name} is unavailable.", "Le fichier du projet {name} est indisponible.", "Die Projektdatei {name} ist nicht verfügbar."));
         }
         self.open_file(&self.dir.join(name))
     }
@@ -405,7 +405,7 @@ impl Project {
                 continue;
             }
             if f.is_dirty() && f.text != disk {
-                return Err((i, crate::lang::tr!("{} changed outside EduPython.", "{} a été modifié en dehors d’EduPython.", f.name)));
+                return Err((i, crate::lang::tr!("{} changed outside EduPython.", "{} a été modifié en dehors d’EduPython.", "{} wurde außerhalb von EduPython geändert.", f.name)));
             }
             f.new_file = false;
             f.text.clone_from(&disk);
@@ -453,7 +453,7 @@ impl Project {
                 create_new(&path, f.text.as_bytes())
             } else {
                 replace_checked(&path, f.text.as_bytes(), Some(&f.saved_text))
-            }.map_err(|e| crate::lang::tr!("Could not save {}: {e}", "Impossible d’enregistrer {}. {e}", f.name))?;
+            }.map_err(|e| crate::lang::tr!("Could not save {}: {e}", "Impossible d’enregistrer {}. {e}", "{} konnte nicht gespeichert werden: {e}", f.name))?;
             f.new_file = false;
             f.saved_text = f.text.clone();
         }
@@ -467,7 +467,7 @@ impl Project {
         }
         let meta = Meta { version: 2, main_file: self.main_file.clone(), uml_positions: self.uml_positions.clone() };
         let json = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
-        atomic_write(&self.dir.join(META_FILE), json.as_bytes()).map_err(|e| crate::lang::tr!("Could not save {META_FILE}: {e}", "Impossible d’enregistrer {META_FILE}. {e}"))?;
+        atomic_write(&self.dir.join(META_FILE), json.as_bytes()).map_err(|e| crate::lang::tr!("Could not save {META_FILE}: {e}", "Impossible d’enregistrer {META_FILE}. {e}", "{META_FILE} konnte nicht gespeichert werden: {e}"))?;
         self.meta_dirty = false;
         Ok(())
     }
@@ -479,9 +479,9 @@ impl Project {
     pub fn add_file(&mut self, name: &str) -> Result<usize, String> {
         let name = python_file_name(name)?;
         if self.index_of(&name).is_some() || self.closed.iter().any(|f| f.name == name) || self.dir.join(&name).exists() {
-            return Err(crate::lang::tr!("'{name}' already exists.", "« {name} » existe déjà."));
+            return Err(crate::lang::tr!("'{name}' already exists.", "« {name} » existe déjà.", "„{name}“ gibt es bereits."));
         }
-        create_new(&self.dir.join(&name), b"").map_err(|e| crate::lang::tr!("Could not create {name}: {e}", "Impossible de créer {name}. {e}"))?;
+        create_new(&self.dir.join(&name), b"").map_err(|e| crate::lang::tr!("Could not create {name}: {e}", "Impossible de créer {name}. {e}", "{name} konnte nicht erstellt werden: {e}"))?;
         self.files.push(SourceFile::new(&name, String::new()));
         Ok(self.files.len() - 1)
     }
@@ -495,13 +495,13 @@ impl Project {
         let old_path = self.path_of(idx);
         let new_path = old_path.with_file_name(&new_name);
         if self.index_of(&new_name).is_some() || self.closed.iter().any(|f| f.name == new_name) || new_path.exists() {
-            return Err(crate::lang::tr!("'{new_name}' already exists.", "« {new_name} » existe déjà."));
+            return Err(crate::lang::tr!("'{new_name}' already exists.", "« {new_name} » existe déjà.", "„{new_name}“ gibt es bereits."));
         }
         if old_path.exists() {
             if read_source(&old_path)? != self.files[idx].saved_text {
                 return Err(crate::lang::t("File changed on disk. Check the original before renaming.").into());
             }
-            fs::rename(&old_path, &new_path).map_err(|e| crate::lang::tr!("Could not rename: {e}", "Impossible de renommer le fichier. {e}"))?;
+            fs::rename(&old_path, &new_path).map_err(|e| crate::lang::tr!("Could not rename: {e}", "Impossible de renommer le fichier. {e}", "Das Umbenennen ist fehlgeschlagen: {e}"))?;
         }
         if self.files[idx].external.is_some() {
             self.files[idx].external = Some(new_path);
@@ -521,7 +521,7 @@ impl Project {
             if read_source(&path)? != self.files[idx].saved_text {
                 return Err(crate::lang::t("File changed on disk. Check the original before deleting.").into());
             }
-            fs::remove_file(&path).map_err(|e| crate::lang::tr!("Could not delete {name}: {e}", "Impossible de supprimer {name}. {e}"))?;
+            fs::remove_file(&path).map_err(|e| crate::lang::tr!("Could not delete {name}: {e}", "Impossible de supprimer {name}. {e}", "{name} konnte nicht gelöscht werden: {e}"))?;
         }
         self.files.remove(idx);
         if self.files.is_empty() {

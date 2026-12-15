@@ -162,7 +162,9 @@ fn shortcut(m: Modifiers, k: Key) -> KeyboardShortcut {
 impl EduPythonApp {
     pub fn new(cc: &eframe::CreationContext<'_>, open_arg: Option<PathBuf>, config: Option<PathBuf>, booklet_arg: Option<PathBuf>) -> Self {
         let mut settings = Settings::load();
-        crate::lang::set_french(settings.french);
+        // Before anything can report an error, also one about the ini itself.
+        let mut school = SchoolConfig::load(config.as_deref());
+        crate::lang::set(settings.lang(school.language));
         let ctx = &cc.egui_ctx;
         crate::open_files::set_context(ctx);
         ctx.set_theme(if settings.dark { egui::Theme::Dark } else { egui::Theme::Light });
@@ -183,7 +185,6 @@ impl EduPythonApp {
             ctx.load_texture("edupython_logo", image, options)
         });
 
-        let mut school = SchoolConfig::load(config.as_deref());
         school.apply_booklet_override(booklet_arg.as_deref());
         let (booklet, booklet_rx) = setup_booklet(&school, &mut settings, ctx);
         let python_rx = school.setup_error.is_none().then(|| python::detect_async(school.clone(), settings.python_command.clone(), ctx.clone()));
@@ -277,8 +278,8 @@ impl EduPythonApp {
         if project.legacy {
             self.console.push(
                 Kind::Hint,
-                if crate::lang::french() { "Ce projet utilise une ancienne version avec un éditeur graphique tkinter. Le fichier gui.py s’ouvre désormais comme un fichier Python ordinaire.\n" } else { "This project was made with an older version that had a visual tkinter designer.\n\
-                 gui.py is now shown as a normal file – the visual GUI designer no longer exists.\n" },
+                crate::lang::pick("This project was made with an older version that had a visual tkinter designer.\n\
+                 gui.py is now shown as a normal file – the visual GUI designer no longer exists.\n", "Ce projet utilise une ancienne version avec un éditeur graphique tkinter. Le fichier gui.py s’ouvre désormais comme un fichier Python ordinaire.\n", "Dieses Projekt stammt aus einer älteren Version mit einem grafischen tkinter-Editor. Die Datei gui.py wird jetzt wie eine normale Python-Datei geöffnet.\n"),
             );
         }
         self.prefer_booklet = false;
@@ -609,7 +610,7 @@ impl EduPythonApp {
         let Some(info) = self.python_ready() else { return };
         let dir = self.project.as_ref().map(|p| p.dir.clone()).unwrap_or_else(std::env::temp_dir);
         self.console.clear();
-        self.info(crate::lang::tr!("Installing pygame-ce for {} …", "Installation de pygame-ce pour {}…", info.exec.display()));
+        self.info(crate::lang::tr!("Installing pygame-ce for {} …", "Installation de pygame-ce pour {}…", "pygame-ce wird für {} installiert…", info.exec.display()));
         match Runner::start(&info.exec, &dir, &["-m", "pip", "install", "--upgrade", "pygame-ce"], ctx) {
             Ok(r) => {
                 self.runner = Some(r);
@@ -651,7 +652,7 @@ impl EduPythonApp {
         self.console.clear();
         self.stderr_buf.clear();
         self.error_marker = None;
-        self.console.push(Kind::Info, &crate::lang::tr!("Building {name} from {script} with Nuitka…\n", "Compilation de {name} à partir de {script} avec Nuitka…\n"));
+        self.console.push(Kind::Info, &crate::lang::tr!("Building {name} from {script} with Nuitka…\n", "Compilation de {name} à partir de {script} avec Nuitka…\n", "{name} wird aus {script} mit Nuitka erstellt…\n"));
         self.console.push(
             Kind::Info,
             t("This takes a few minutes. The first time, Nuitka may also download a C compiler (about 150 MB).\n"),
@@ -677,7 +678,7 @@ impl EduPythonApp {
                     Kind::Hint,
                     &crate::lang::tr!(
                         "Nuitka is not installed in this Python. The built-in Python of EduPython has it; \
-                         otherwise install it with:\n    \"{python}\" -m pip install \"nuitka[onefile]\"\n", "Nuitka est absent de cet interpréteur. Utilise Python intégré ou installe Nuitka avec la commande suivante.\n    \"{python}\" -m pip install \"nuitka[onefile]\"\n"
+                         otherwise install it with:\n    \"{python}\" -m pip install \"nuitka[onefile]\"\n", "Nuitka est absent de cet interpréteur. Utilise Python intégré ou installe Nuitka avec la commande suivante.\n    \"{python}\" -m pip install \"nuitka[onefile]\"\n", "Nuitka ist in diesem Python nicht installiert. Verwende das mitgelieferte Python von EduPython oder installiere Nuitka mit:\n    \"{python}\" -m pip install \"nuitka[onefile]\"\n"
                     ),
                 );
             }
@@ -688,12 +689,12 @@ impl EduPythonApp {
         match crate::build_exe::finish(&job.work, &job.name, &job.dest) {
             Ok(()) => {
                 let secs = job.started.elapsed().as_secs();
-                self.info(crate::lang::tr!("── Saved {} (in {}:{:02}) ──", "── {} enregistré (en {}:{:02}) ──", job.dest.display(), secs / 60, secs % 60));
+                self.info(crate::lang::tr!("── Saved {} (in {}:{:02}) ──", "── {} enregistré (en {}:{:02}) ──", "── {} gespeichert (in {}:{:02}) ──", job.dest.display(), secs / 60, secs % 60));
                 self.console.push(
                     Kind::Hint,
                     t("Files the program opens itself (images, sounds, .txt) must be next to it, as they were next to the .py file.\n"),
                 );
-                self.status = crate::lang::tr!("Program saved: {}", "Programme enregistré dans {}", job.dest.display());
+                self.status = crate::lang::tr!("Program saved: {}", "Programme enregistré dans {}", "Programm gespeichert: {}", job.dest.display());
                 crate::build_exe::reveal(&job.dest);
             }
             Err(e) => {
@@ -739,8 +740,8 @@ impl EduPythonApp {
                         if s.contains("Backend C compiler:") {
                             self.console.push(
                                 Kind::Hint,
-                                if crate::lang::french() { "Compilation du code C en cours. Cette étape sans indicateur de progression peut prendre plus de dix minutes la première fois.\n" } else { "Now the C code is compiled. This is the longest step and Nuitka shows no progress \
-                                 meanwhile: the first time on a PC it can take 10 minutes or more.\n" },
+                                crate::lang::pick("Now the C code is compiled. This is the longest step and Nuitka shows no progress \
+                                 meanwhile: the first time on a PC it can take 10 minutes or more.\n", "Compilation du code C en cours. Cette étape sans indicateur de progression peut prendre plus de dix minutes la première fois.\n", "Jetzt wird der C-Code kompiliert. Das ist der längste Schritt, und Nuitka zeigt dabei keinen Fortschritt an. Beim ersten Mal kann es 10 Minuten oder länger dauern.\n"),
                             );
                         }
                     } else {
@@ -790,14 +791,14 @@ impl EduPythonApp {
             let tip = if module == "pygame" && self.school.allow_install {
                 t("Tip: pygame is not installed. Click the Python version in the toolbar to install it.\n").to_string()
             } else {
-                crate::lang::tr!("Tip: the package '{module}' is not installed on this computer. Ask your teacher.\n", "Le module « {module} » est introuvable sur cet ordinateur. Demande à ton professeur.\n")
+                crate::lang::tr!("Tip: the package '{module}' is not installed on this computer. Ask your teacher.\n", "Le module « {module} » est introuvable sur cet ordinateur. Demande à ton professeur.\n", "Tipp: Das Paket „{module}“ ist auf diesem Computer nicht installiert. Frage deine Lehrkraft.\n")
             };
             self.console.push(Kind::Hint, &tip);
         }
         self.error_marker = marker;
         match code {
             Some(0) => self.info(t("── Program finished ──")),
-            Some(c) => self.info(crate::lang::tr!("── Program finished with exit code {c} ──", "── Programme terminé avec le code de sortie {c} ──")),
+            Some(c) => self.info(crate::lang::tr!("── Program finished with exit code {c} ──", "── Programme terminé avec le code de sortie {c} ──", "── Programm mit Exit-Code {c} beendet ──")),
             None => {}
         }
     }
@@ -827,7 +828,7 @@ impl EduPythonApp {
         class: &str,
         f: impl FnOnce(&str, usize) -> Option<(String, usize)>,
     ) -> Result<(), String> {
-        let c = self.find_class(class).ok_or_else(|| crate::lang::tr!("Class {class} not found.", "Classe {class} introuvable."))?;
+        let c = self.find_class(class).ok_or_else(|| crate::lang::tr!("Class {class} not found.", "Classe {class} introuvable.", "Klasse {class} nicht gefunden."))?;
         let p = self.project.as_mut().ok_or(t("No project"))?;
         let idx = if let Some(i) = p.index_of(&c.file) { i } else {
             if !self.check_files(&[], true) { return Err(t("Review the project changes first.").into()); }
@@ -850,7 +851,7 @@ impl EduPythonApp {
             return Err(t("The class name must be a valid Python name (letters, digits, _).").into());
         }
         if self.find_class(name).is_some() {
-            return Err(crate::lang::tr!("A class called {name} already exists.", "Une classe nommée {name} existe déjà."));
+            return Err(crate::lang::tr!("A class called {name} already exists.", "Une classe nommée {name} existe déjà.", "Eine Klasse namens {name} gibt es bereits."));
         }
         let p = self.project.as_mut().ok_or(t("No project"))?;
         let origin = if p.loose || p.files[self.active].external.is_some() {
@@ -872,7 +873,7 @@ impl EduPythonApp {
         let p = self.project.as_mut().unwrap();
         let src = idx.map(|i| p.files[i].text.as_str()).unwrap_or("");
         if parse_project([("target.py",src)]).iter().any(|c|c.name == name) {
-            return Err(crate::lang::tr!("This file already contains {name}.", "Ce fichier contient déjà {name}."));
+            return Err(crate::lang::tr!("This file already contains {name}.", "Ce fichier contient déjà {name}.", "Diese Datei enthält bereits {name}."));
         }
         let (text, line) = codegen::add_class(src, name, None);
         let info = self.python.as_ref().filter(|i| i.source != Source::NotFound).ok_or(t("Python must be ready to check the proposed changes."))?;
@@ -1060,17 +1061,17 @@ impl EduPythonApp {
                 let folder = crate::config::program_folder().filter(|_| self.school.show_paths);
                 let store = crate::config::is_store_app();
                 ui.label(if store {
-                    crate::lang::tr!("1. Put the PDF, named {}, in this folder (with {}, if any):", "1. Placez le PDF nommé {} dans ce dossier avec {} si ce fichier existe.", crate::config::DEFAULT_BOOKLET, crate::config::INI_NAME)
+                    crate::lang::tr!("1. Put the PDF, named {}, in this folder (with {}, if any):", "1. Placez le PDF nommé {} dans ce dossier avec {} si ce fichier existe.", "1. Legen Sie das PDF mit dem Namen {} in diesen Ordner (neben {}, falls vorhanden):", crate::config::DEFAULT_BOOKLET, crate::config::INI_NAME)
                 } else {
-                    crate::lang::tr!("1. Put the PDF, named {}, next to EduPython:", "1. Placez le PDF nommé {} à côté d’EduPython.", crate::config::DEFAULT_BOOKLET)
+                    crate::lang::tr!("1. Put the PDF, named {}, next to EduPython:", "1. Placez le PDF nommé {} à côté d’EduPython.", "1. Legen Sie das PDF mit dem Namen {} neben EduPython:", crate::config::DEFAULT_BOOKLET)
                 });
                 let where_ = folder.map(|f| f.display().to_string()).unwrap_or_else(|| t("(the folder of EduPython)").into());
                 ui.add(egui::Label::new(RichText::new(where_).monospace()).selectable(true));
                 ui.add_space(6.0);
                 ui.label(if store {
-                    crate::lang::tr!("2. Or name it in {} (in that folder or given with --config):", "2. Indiquez son nom dans {} (dans ce dossier ou via --config).", crate::config::INI_NAME)
+                    crate::lang::tr!("2. Or name it in {} (in that folder or given with --config):", "2. Indiquez son nom dans {} (dans ce dossier ou via --config).", "2. Oder geben Sie es in {} an (in diesem Ordner oder über --config):", crate::config::INI_NAME)
                 } else {
-                    crate::lang::tr!("2. Or name it in {} (next to EduPython or given with --config):", "2. Indiquez son nom dans {} (à côté d’EduPython ou via --config).", crate::config::INI_NAME)
+                    crate::lang::tr!("2. Or name it in {} (next to EduPython or given with --config):", "2. Indiquez son nom dans {} (à côté d’EduPython ou via --config).", "2. Oder geben Sie es in {} an (neben EduPython oder über --config):", crate::config::INI_NAME)
                 });
                 ui.add(egui::Label::new(RichText::new("[booklet]\nfile = Python reference.pdf\ntitle = Python Reference Guide").monospace()).selectable(true));
                 ui.add_space(6.0);
@@ -1089,7 +1090,7 @@ impl EduPythonApp {
         let svg = svg::export(&self.classes, &p.uml_positions);
         let Some(path) = rfd::FileDialog::new()
             .set_title(t("Export UML diagram"))
-            .add_filter("SVG image", &["svg"])
+            .add_filter(t("SVG image"), &["svg"])
             .set_directory(&p.dir)
             .set_file_name(format!("{}_uml.svg", p.name()))
             .save_file()
@@ -1101,8 +1102,8 @@ impl EduPythonApp {
             return;
         }
         match crate::project::atomic_write(&path, svg.as_bytes()) {
-            Ok(()) => self.info(crate::lang::tr!("UML diagram saved to {}", "Diagramme UML enregistré dans {}", path.display())),
-            Err(e) => self.error(crate::lang::tr!("Could not save the diagram: {e}", "Impossible d’enregistrer le diagramme. {e}")),
+            Ok(()) => self.info(crate::lang::tr!("UML diagram saved to {}", "Diagramme UML enregistré dans {}", "UML-Diagramm gespeichert in {}", path.display())),
+            Err(e) => self.error(crate::lang::tr!("Could not save the diagram: {e}", "Impossible d’enregistrer le diagramme. {e}", "Das Diagramm konnte nicht gespeichert werden: {e}")),
         }
     }
 
@@ -1302,7 +1303,14 @@ impl EduPythonApp {
                 if ui.checkbox(&mut self.settings.uml_grid, t("UML grid")).changed() { self.settings.save(); }
                 ui.checkbox(&mut self.focus_code, t("Focus on code (F11)"));
                 ui.separator();
-                if ui.checkbox(&mut self.settings.french,"Français").changed() { self.settings.save(); }
+                ui.menu_button(t("Language"), |ui| {
+                    for (lang, name) in crate::lang::Lang::ALL {
+                        if ui.radio(crate::lang::current() == lang, name).clicked() {
+                            self.set_language(lang);
+                            ui.close();
+                        }
+                    }
+                });
             });
             ui.menu_button(t("Help"), |ui| {
                 if ui.button(t("School setup and diagnostics")).clicked() { self.start_diagnostics(&ctx); }
@@ -1355,7 +1363,7 @@ impl EduPythonApp {
             let has = self.project.is_some();
             let open = self.project.as_ref().and_then(|p| p.files.get(self.active)).map(|f| f.name.clone()).unwrap_or_default();
             let run_btn = IconButton::new(Icon::Run).text(RichText::new(t("Run")).strong()).color(Color32::WHITE).fill(Color32::from_rgb(46, 160, 67));
-            if ui.add_enabled(has && !running, run_btn).on_hover_text(crate::lang::tr!("Run {open}, the file open in the editor (F5)", "Exécuter {open}, le fichier ouvert dans l’éditeur (F5)")).clicked() {
+            if ui.add_enabled(has && !running, run_btn).on_hover_text(crate::lang::tr!("Run {open}, the file open in the editor (F5)", "Exécuter {open}, le fichier ouvert dans l’éditeur (F5)", "{open} ausführen, die im Editor geöffnete Datei (F5)")).clicked() {
                 self.run(&ctx);
             }
             let stop_btn = IconButton::new(Icon::Stop)
@@ -1373,7 +1381,7 @@ impl EduPythonApp {
                 ui.spinner();
                 if let Some(job) = &self.build {
                     let secs = job.started.elapsed().as_secs();
-                    ui.label(crate::lang::tr!("Building {}… {}:{:02}", "Compilation de {}… {}:{:02}", job.name, secs / 60, secs % 60));
+                    ui.label(crate::lang::tr!("Building {}… {}:{:02}", "Compilation de {}… {}:{:02}", "{} wird erstellt… {}:{:02}", job.name, secs / 60, secs % 60));
                     ui.label(RichText::new(t("this takes several minutes")).weak());
                 }
             }
@@ -1389,7 +1397,7 @@ impl EduPythonApp {
                     self.set_dark(&ctx, !dark);
                 }
                 let booklet_hint = match &self.booklet {
-                    Some(b) => crate::lang::tr!("Show the booklet ({})", "Afficher le livret ({})", b.title),
+                    Some(b) => crate::lang::tr!("Show the booklet ({})", "Afficher le livret ({})", "Heft anzeigen ({})", b.title),
                     None => t("No booklet found. Click to see how to get it.").to_string(),
                 };
                 let (uml,booklet) = self.visible_panels(width);
@@ -1419,7 +1427,7 @@ impl EduPythonApp {
                         let dot = if ok && !missing.is_empty() { Color32::from_rgb(230, 160, 40) } else { dot };
                         let click = if self.school.allow_change { t("Click to change") } else { t("Click for details") };
                         let click = match info.bundled_error.as_deref().filter(|_| info.source != Source::Bundled) {
-                            Some(e) => crate::lang::tr!("Built-in Python not usable: {e}\n{click}", "Python intégré indisponible. {e}\n{click}"),
+                            Some(e) => crate::lang::tr!("Built-in Python not usable: {e}\n{click}", "Python intégré indisponible. {e}\n{click}", "Das mitgelieferte Python ist nicht verwendbar: {e}\n{click}"),
                             None => click.to_string(),
                         };
                         let resp = ui
@@ -1569,7 +1577,7 @@ impl EduPythonApp {
             }
             if let Some((l,c)) = app.cursor_position {
                 ui.separator();
-                ui.label(RichText::new(crate::lang::tr!("Line {l} · Col {c}", "Ligne {l} · Col {c}")).weak());
+                ui.label(RichText::new(crate::lang::tr!("Line {l} · Col {c}", "Ligne {l} · Col {c}", "Zeile {l} · Spalte {c}")).weak());
             }
         };
         if narrow {
@@ -1626,6 +1634,11 @@ impl EduPythonApp {
         }
     }
 
+    fn set_language(&mut self, lang: crate::lang::Lang) {
+        self.settings.language = lang.code().into();
+        self.settings.save();
+    }
+
     fn welcome(&mut self, ui: &mut Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space(16.0);
@@ -1635,9 +1648,8 @@ impl EduPythonApp {
             }
             ui.label(RichText::new("EduPython").size(34.0).strong());
             ui.label(RichText::new(t("Write Python, run it, and see your classes as UML.")).size(15.0).weak());
-            if ui.link(if self.settings.french {"English"} else {"Français"}).clicked() {
-                self.settings.french = !self.settings.french;
-                self.settings.save();
+            for (lang, name) in crate::lang::Lang::ALL {
+                if lang != crate::lang::current() && ui.link(name).clicked() { self.set_language(lang); }
             }
             ui.add_space(14.0);
             let big = |text: &str| RichText::new(text).size(16.0);
@@ -1821,7 +1833,7 @@ impl EduPythonApp {
                 Dialog::NewFile { name, error } => {
                     ui.heading(t("New File"));
                     ui.label(t("File name:"));
-                    let r = ui.add(egui::TextEdit::singleline(name).hint_text("e.g. player.py").desired_width(f32::INFINITY));
+                    let r = ui.add(egui::TextEdit::singleline(name).hint_text(t("e.g. player.py")).desired_width(f32::INFINITY));
                     r.request_focus();
                     ui.label(RichText::new(crate::lang::t("Tip for 1CB: put each class in its own file, e.g. ball.py for class Ball.")).weak().small());
                     show_error(ui, error);
@@ -1860,7 +1872,7 @@ impl EduPythonApp {
                 Dialog::ConfirmDeleteFile { idx } => {
                     let name = self.project.as_ref().unwrap().files[*idx].name.clone();
                     ui.heading(t("Delete File"));
-                    ui.label(crate::lang::tr!("Really delete {name}? This cannot be undone.", "Supprimer définitivement {name} ? Cette action est irréversible."));
+                    ui.label(crate::lang::tr!("Really delete {name}? This cannot be undone.", "Supprimer définitivement {name} ? Cette action est irréversible.", "{name} wirklich löschen? Das kann nicht rückgängig gemacht werden."));
                     if self.project.as_ref().unwrap().files[*idx].is_dirty() {
                         ui.colored_label(ui.visuals().warn_fg_color, t("Unsaved changes"));
                     }
@@ -1883,7 +1895,7 @@ impl EduPythonApp {
                     let p = self.project.as_ref().unwrap();
                     let (name, dirty, last) = (p.files[*idx].name.clone(), p.files[*idx].is_dirty(), p.files.len() == 1);
                     ui.heading(t("Close File"));
-                    ui.label(if dirty { crate::lang::tr!("{name} has unsaved changes.", "Les modifications de {name} ne sont pas enregistrées.") } else { crate::lang::tr!("Close {name}? The file itself is kept.", "Fermer {name} ? Le fichier sera conservé.") });
+                    ui.label(if dirty { crate::lang::tr!("{name} has unsaved changes.", "Les modifications de {name} ne sont pas enregistrées.", "{name} enthält nicht gespeicherte Änderungen.") } else { crate::lang::tr!("Close {name}? The file itself is kept.", "Fermer {name} ? Le fichier sera conservé.", "{name} schließen? Die Datei selbst bleibt erhalten.") });
                     if last {
                         ui.label(RichText::new(t("Return to the start screen.")).weak());
                     }
@@ -1922,7 +1934,7 @@ impl EduPythonApp {
                     egui::ScrollArea::vertical().max_height(155.0).show(ui, |ui| {
                         for (name, selected) in files.iter_mut() {
                             let external = !p.loose && p.index_of(name).is_some_and(|i| p.files[i].external.is_some());
-                            let label = if external { crate::lang::tr!("{name} (outside project)", "{name} (hors projet)") } else { name.clone() };
+                            let label = if external { crate::lang::tr!("{name} (outside project)", "{name} (hors projet)", "{name} (außerhalb des Projekts)") } else { name.clone() };
                             ui.checkbox(selected, label);
                         }
                     });
@@ -1953,7 +1965,7 @@ impl EduPythonApp {
                     ui.heading(if cfg!(windows) { t("Build .exe") } else { t("Build Program") });
                     ui.add_space(6.0);
                     let current = self.project.as_ref().and_then(|p| p.files.get(self.active)).map(|f| f.name.clone()).unwrap_or_default();
-                    ui.label(crate::lang::tr!("Turns {current} (and the files it imports) into one program that runs without Python or EduPython.", "Transforme {current} et les fichiers importés en un programme autonome qui fonctionne sans Python ni EduPython."));
+                    ui.label(crate::lang::tr!("Turns {current} (and the files it imports) into one program that runs without Python or EduPython.", "Transforme {current} et les fichiers importés en un programme autonome qui fonctionne sans Python ni EduPython.", "Macht aus {current} und den importierten Dateien ein Programm, das ohne Python und EduPython läuft."));
                     ui.label(RichText::new(t("Keep confidential solutions out of distributed demos.")).weak());
                     ui.add_space(4.0);
                     ui.checkbox(console, t("Show a console window (for print() and input())"));
@@ -2012,7 +2024,7 @@ impl EduPythonApp {
                         });
                         if !info.installed.is_empty() {
                             ui.add_space(4.0);
-                            egui::CollapsingHeader::new(crate::lang::tr!("Installed libraries ({})", "Bibliothèques installées ({})", info.installed.len()))
+                            egui::CollapsingHeader::new(crate::lang::tr!("Installed libraries ({})", "Bibliothèques installées ({})", "Installierte Bibliotheken ({})", info.installed.len()))
                                 .id_salt("pylibs")
                                 .show(ui, |ui| {
                                     let cols = if ui.available_width() >= 510.0 { 2 } else { 1 };
@@ -2095,9 +2107,9 @@ impl EduPythonApp {
                             ui.add_space(4.0);
                         }
                         ui.heading("EduPython");
-                        ui.label(crate::lang::tr!("Version {VERSION} (native)", "Version {VERSION} (application native)"));
+                        ui.label(crate::lang::tr!("Version {VERSION} (native)", "Version {VERSION} (application native)", "Version {VERSION} (nativ)"));
                         ui.add_space(6.0);
-                        ui.label(if crate::lang::french() { "Développé par Dren Gashi" } else { "Dren Gashi" });
+                        ui.label(crate::lang::pick("Dren Gashi", "Développé par Dren Gashi", "Entwickelt von Dren Gashi"));
                         ui.hyperlink_to("edupython.lu", "https://edupython.lu");
                         ui.hyperlink_to("github.com/dren413/EduPython", "https://github.com/dren413/EduPython");
                         ui.add_space(6.0);
@@ -2176,10 +2188,10 @@ impl EduPythonApp {
                     ui.label(t("Class name:"));
                     let r = ui.add(egui::TextEdit::singleline(name).hint_text(t("e.g. Player")).desired_width(f32::INFINITY));
                     r.request_focus();
-                    ui.checkbox(own_file, crate::lang::tr!("In its own file ({}.py)", "Dans un fichier séparé ({}.py)", if name.is_empty() { "name".into() } else { name.to_lowercase() }));
+                    ui.checkbox(own_file, crate::lang::tr!("In its own file ({}.py)", "Dans un fichier séparé ({}.py)", "In einer eigenen Datei ({}.py)", if name.is_empty() { "name".into() } else { name.to_lowercase() }));
                     let p = self.project.as_ref().unwrap();
                     let origin = if p.loose || p.files[self.active].external.is_some() { &p.files[self.active].name } else { &p.main_file };
-                    ui.add_enabled(*own_file, egui::Checkbox::new(add_import, crate::lang::tr!("Add import to {origin} (reopen if closed)", "Ajouter l’importation à {origin} (rouvrir si nécessaire)")));
+                    ui.add_enabled(*own_file, egui::Checkbox::new(add_import, crate::lang::tr!("Add import to {origin} (reopen if closed)", "Ajouter l’importation à {origin} (rouvrir si nécessaire)", "Import in {origin} einfügen (falls geschlossen, wieder öffnen)")));
                     show_error(ui, error);
                     let (ok, cancel) = ok_cancel(ui, t("Add class"), enter);
                     if ok {
@@ -2192,7 +2204,7 @@ impl EduPythonApp {
                     keep &= !cancel;
                 }
                 Dialog::AddAttribute { class, name, ty, as_param, error } => {
-                    ui.heading(crate::lang::tr!("New attribute in {class}", "Nouvel attribut de {class}"));
+                    ui.heading(crate::lang::tr!("New attribute in {class}", "Nouvel attribut de {class}", "Neues Attribut in {class}"));
                     ui.label(t("Name:"));
                     let r = ui.add(egui::TextEdit::singleline(name).hint_text(t("e.g. score")).desired_width(f32::INFINITY));
                     r.request_focus();
@@ -2209,7 +2221,7 @@ impl EduPythonApp {
                         if !codegen::is_valid_identifier(&n) {
                             *error = crate::lang::t("The name must be a valid Python name (letters, digits, _).").into();
                         } else if exists {
-                            *error = crate::lang::tr!("{class} already has an attribute {n}.", "La classe {class} possède déjà un attribut {n}.");
+                            *error = crate::lang::tr!("{class} already has an attribute {n}.", "La classe {class} possède déjà un attribut {n}.", "{class} hat bereits ein Attribut {n}.");
                         } else {
                             let as_param = *as_param;
                             match self.edit_class(class, |src, line| {
@@ -2223,7 +2235,7 @@ impl EduPythonApp {
                     keep &= !cancel;
                 }
                 Dialog::AddMethod { class, name, params, ret, constructor, error } => {
-                    ui.heading(if *constructor { crate::lang::tr!("Constructor of {class}", "Constructeur de {class}") } else { crate::lang::tr!("New method in {class}", "Nouvelle méthode de {class}") });
+                    ui.heading(if *constructor { crate::lang::tr!("Constructor of {class}", "Constructeur de {class}", "Konstruktor von {class}") } else { crate::lang::tr!("New method in {class}", "Nouvelle méthode de {class}", "Neue Methode in {class}") });
                     if !*constructor {
                         ui.label(t("Name:"));
                         let r = ui.add(egui::TextEdit::singleline(name).hint_text(t("e.g. move")).desired_width(f32::INFINITY));
@@ -2253,11 +2265,11 @@ impl EduPythonApp {
                         if !codegen::is_valid_identifier(&n) {
                             *error = t("The method name must be a valid Python name.").into();
                         } else if exists {
-                            *error = crate::lang::tr!("{class} already has a method {n}().", "La classe {class} possède déjà une méthode {n}().");
+                            *error = crate::lang::tr!("{class} already has a method {n}().", "La classe {class} possède déjà une méthode {n}().", "{class} hat bereits eine Methode {n}().");
                         } else if parsed.iter().any(|p| p.name == "self" || parsed.iter().filter(|q| q.name == p.name).count() > 1) {
                             *error = t("Use unique parameters and leave out self.").into();
                         } else if let Some(bad) = parsed.iter().find(|p| !codegen::is_valid_identifier(&p.name)) {
-                            *error = crate::lang::tr!("'{}' is not a valid parameter name.", "« {} » n’est pas un nom de paramètre valide.", bad.name);
+                            *error = crate::lang::tr!("'{}' is not a valid parameter name.", "« {} » n’est pas un nom de paramètre valide.", "„{}“ ist kein gültiger Parametername.", bad.name);
                         } else {
                             let r = ret.trim().to_string();
                             let c = *constructor;
@@ -2273,7 +2285,7 @@ impl EduPythonApp {
                 }
                 Dialog::ConfirmDeleteMethod { class, line, name } => {
                     ui.heading(t("Delete method"));
-                    ui.label(crate::lang::tr!("Delete {name}() from {class}? Its code will be removed (Ctrl+Z in the editor undoes it).", "Supprimer {name}() de la classe {class} ? Son code sera supprimé. Ctrl+Z dans l’éditeur annule cette action."));
+                    ui.label(crate::lang::tr!("Delete {name}() from {class}? Its code will be removed (Ctrl+Z in the editor undoes it).", "Supprimer {name}() de la classe {class} ? Son code sera supprimé. Ctrl+Z dans l’éditeur annule cette action.", "{name}() aus {class} löschen? Der Code wird entfernt (Ctrl+Z im Editor macht es rückgängig)."));
                     let (ok, cancel) = ok_cancel(ui, t("Delete"), false);
                     if ok {
                         let l = *line;
@@ -2399,7 +2411,7 @@ impl eframe::App for EduPythonApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
-        crate::lang::set_french(self.settings.french);
+        crate::lang::set(self.settings.lang(self.school.language));
         self.recovery.tick(self.project.as_ref(), &ctx);
         if self.recovery.pending().is_some() || self.recovery.error.is_some() {
             egui::Panel::top("recovery").show(ui, |ui| {
@@ -2417,9 +2429,9 @@ impl eframe::App for EduPythonApp {
                 if let Some(e) = info.bundled_error.clone().filter(|_| info.source != Source::Bundled) {
                     let instead = match info.source {
                         Source::NotFound => String::new(),
-                        _ => crate::lang::tr!(" Using {} ({}) instead.", " Utilisation de {} ({}).", info.version, info.source.label()),
+                        _ => crate::lang::tr!(" Using {} ({}) instead.", " Utilisation de {} ({}).", " Stattdessen wird {} ({}) verwendet.", info.version, info.source.label()),
                     };
-                    self.error(crate::lang::tr!("The built-in Python could not be prepared: {e}.{instead}", "Impossible de préparer Python intégré. {e}.{instead}"));
+                    self.error(crate::lang::tr!("The built-in Python could not be prepared: {e}.{instead}", "Impossible de préparer Python intégré. {e}.{instead}", "Das mitgelieferte Python konnte nicht vorbereitet werden: {e}.{instead}"));
                 }
                 self.python = Some(info);
             }
@@ -2524,7 +2536,7 @@ impl eframe::App for EduPythonApp {
             let height_limit = (ui.available_height()*0.43).max(85.0);
             egui::Panel::bottom("console").resizable(true).default_size(175.0).min_size(80.0).max_size(height_limit).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong("Console");
+                    ui.strong(t("Console"));
                     if self.console.truncated { ui.label(t("Output shortened")); }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.small_button(t("Clear")).clicked() {
@@ -2550,7 +2562,7 @@ impl eframe::App for EduPythonApp {
                             self.uml_stale = true;
                             self.goto = Some((idx, line));
                         }
-                        None => self.status = crate::lang::tr!("{path} is not part of this project", "{path} ne fait pas partie de ce projet"),
+                        None => self.status = crate::lang::tr!("{path} is not part of this project", "{path} ne fait pas partie de ce projet", "{path} gehört nicht zu diesem Projekt"),
                     },
                 }
             });

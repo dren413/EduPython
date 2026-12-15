@@ -37,14 +37,14 @@ UML class diagram. There is no web view, no Node.js, and nothing to install for 
 
 Use **View → Layout** to choose Automatic, Beginner or Advanced when the school allows it.
 Single files start without UML. **F11** hides both side panels. EduPython starts in light
-mode and remembers your choice. Select **Français** on the start screen or under View
-for French menus, dialogs, help and explanations of common Python errors. **Copy** in
+mode and remembers your choice. Select **Français** or **Deutsch** on the start screen or
+under **View → Language** for French or German menus, dialogs, help and explanations of common Python errors. **Copy** in
 the console keeps the original Python traceback. Some technical messages remain in English.
 
 ### Editor feedback
 
 Pause for a second or save the active file to check its Python syntax. Hover over
-the marked line for an explanation in English or French. Correct the first error
+the marked line for an explanation in English, French or German. Correct the first error
 to see the next one. Saving always remains available. The check runs locally
 using the selected interpreter and never executes the program. Run with **F5**
 to check what happens when the code executes.
@@ -155,6 +155,8 @@ Python reference.pdf    <- the booklet named in the ini
 - `[booklet] file = ...` and `title = ...`: the booklet PDF (relative to the ini).
 - `[display] show_paths = no`: hides file and network paths (Python, package folders,
   the ini) from pupils.
+- `[display] language = fr`: the interface language, `en`, `fr` or `de`. Without it (or with an
+  unknown value) EduPython starts in English. A pupil's own choice in the app wins and is remembered.
 - `[projects] folder = H:\Documents`: the folder offered for every new project and in
   *Open Project*. Pupils can still choose another one when they create a project; EduPython remembers
   it for them.

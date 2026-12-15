@@ -377,10 +377,10 @@ impl UmlView {
                     ui.separator();
                     if let Part::Method(m) = part {
                         let Some(method) = c.methods.get(*m) else {return};
-                        if ui.button(crate::lang::tr!("Go to {}()", "Aller à {}()", method.name)).clicked() {
+                        if ui.button(crate::lang::tr!("Go to {}()", "Aller à {}()", "Zu {}() gehen", method.name)).clicked() {
                             action = Some(UmlAction::Goto { file: c.file.clone(), line: method.line });
                         }
-                        if ui.button(crate::lang::tr!("Delete {}()", "Supprimer {}()", method.name)).clicked() {
+                        if ui.button(crate::lang::tr!("Delete {}()", "Supprimer {}()", "{}() löschen", method.name)).clicked() {
                             action = Some(UmlAction::DeleteMethod {
                                 class: c.name.clone(),
                                 line: method.line,

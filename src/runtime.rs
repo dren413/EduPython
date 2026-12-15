@@ -60,7 +60,7 @@ fn unpack_embedded() -> Result<PathBuf, String> {
     use std::io::Cursor;
     use std::time::{Duration, SystemTime};
 
-    let EmbeddedPaths { base, dir, exe, marker } = embedded_paths().ok_or("no app-data folder")?;
+    let EmbeddedPaths { base, dir, exe, marker } = embedded_paths().ok_or(crate::lang::t("No app-data folder"))?;
     if marker.exists() && exe.exists() {
         return Ok(exe);
     }
@@ -83,9 +83,9 @@ fn unpack_embedded() -> Result<PathBuf, String> {
     let tmp = base.join(format!("unpacking-{}", std::process::id()));
     let result = (|| {
         let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).map_err(|e| crate::lang::tr!("could not create {}: {e}", "Impossible de créer {}. {e}", tmp.display()))?;
-        let mut archive = zip::ZipArchive::new(Cursor::new(ZIP)).map_err(|e| crate::lang::tr!("damaged archive: {e}", "Archive endommagée. {e}"))?;
-        archive.extract(&tmp).map_err(|e| crate::lang::tr!("could not unpack into {}: {e}", "Impossible d’extraire les fichiers dans {}. {e}", base.display()))?;
+        std::fs::create_dir_all(&tmp).map_err(|e| crate::lang::tr!("could not create {}: {e}", "Impossible de créer {}. {e}", "{} konnte nicht erstellt werden: {e}", tmp.display()))?;
+        let mut archive = zip::ZipArchive::new(Cursor::new(ZIP)).map_err(|e| crate::lang::tr!("damaged archive: {e}", "Archive endommagée. {e}", "Beschädigtes Archiv: {e}"))?;
+        archive.extract(&tmp).map_err(|e| crate::lang::tr!("could not unpack into {}: {e}", "Impossible d’extraire les fichiers dans {}. {e}", "Entpacken in {} fehlgeschlagen: {e}", base.display()))?;
         if !tmp.join(exe.strip_prefix(&dir).unwrap()).is_file() {
             return Err(crate::lang::t("The bundled interpreter is missing.").into());
         }
@@ -109,10 +109,10 @@ fn unpack_embedded() -> Result<PathBuf, String> {
             }
         }
         if let Some(e) = last_err {
-            return Err(crate::lang::tr!("could not move the unpacked files into place (blocked by antivirus?): {e}", "Impossible de déplacer les fichiers extraits. Vérifie l’antivirus. {e}"));
+            return Err(crate::lang::tr!("could not move the unpacked files into place (blocked by antivirus?): {e}", "Impossible de déplacer les fichiers extraits. Vérifie l’antivirus. {e}", "Die entpackten Dateien konnten nicht verschoben werden (vom Virenscanner blockiert?): {e}"));
         }
         if !exe.exists() {
-            return Err(crate::lang::tr!("{} is missing after unpacking (removed by antivirus?)", "{} est introuvable après extraction. Vérifie l’antivirus.", exe.display()));
+            return Err(crate::lang::tr!("{} is missing after unpacking (removed by antivirus?)", "{} est introuvable après extraction. Vérifie l’antivirus.", "{} fehlt nach dem Entpacken (vom Virenscanner entfernt?)", exe.display()));
         }
         Ok(())
     })();

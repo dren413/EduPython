@@ -90,10 +90,10 @@ fn spawn_worker(path: PathBuf, ctx: egui::Context) -> (Shared, Receiver<Msg>) {
     let shared: Shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
     let (tx, rx) = channel();
     let queue = Arc::clone(&shared);
-    let french = crate::lang::french();
+    let lang = crate::lang::current();
     thread::Builder::new()
         .name("booklet".into())
-        .spawn(move || { crate::lang::set_french(french); worker(path, ctx, queue, tx) })
+        .spawn(move || { crate::lang::set(lang); worker(path, ctx, queue, tx) })
         .expect("could not start the booklet thread");
     (shared, rx)
 }
@@ -104,9 +104,9 @@ fn worker(path: PathBuf, ctx: egui::Context, queue: Shared, tx: Sender<Msg>) {
         ctx.request_repaint();
     };
     let pdf = match std::fs::read(&path) {
-        Err(e) => return send(Msg::Failed(crate::lang::tr!("Could not read {}: {e}", "Impossible de lire {}. {e}", path.display()))),
+        Err(e) => return send(Msg::Failed(crate::lang::tr!("Could not read {}: {e}", "Impossible de lire {}. {e}", "{} konnte nicht gelesen werden: {e}", path.display()))),
         Ok(bytes) => match Pdf::new(bytes) {
-            Err(e) => return send(Msg::Failed(crate::lang::tr!("Could not open the PDF: {e:?}", "Impossible d’ouvrir le PDF. {e:?}"))),
+            Err(e) => return send(Msg::Failed(crate::lang::tr!("Could not open the PDF: {e:?}", "Impossible d’ouvrir le PDF. {e:?}", "Das PDF konnte nicht geöffnet werden: {e:?}"))),
             Ok(pdf) => pdf,
         },
     };
@@ -942,7 +942,7 @@ impl Booklet {
             if let Some(l) = hovered_link {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 let tip = match &l.target {
-                    LinkTarget::Page(p, _) => crate::lang::tr!("Go to page {}", "Aller à la page {}", p + 1),
+                    LinkTarget::Page(p, _) => crate::lang::tr!("Go to page {}", "Aller à la page {}", "Zu Seite {} gehen", p + 1),
                     LinkTarget::Uri(u) => u.clone(),
                 };
                 egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), resp.id.with("link_tip"), egui::PopupAnchor::Pointer)
