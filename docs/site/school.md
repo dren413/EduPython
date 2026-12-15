@@ -43,7 +43,7 @@ folder = H:\Documents
 
 Choose a local writable folder if the mapped drive is unavailable. Use `Get-FileHash -Algorithm SHA256` on Windows or `shasum -a 256` on Mac to read the approved file's digest. Set `sha256` to the 64 hexadecimal characters only. Update the digest when the school changes the booklet.
 
-- `auto` chooses the beginner layout for standalone files and advanced layout for projects. `beginner` and `advanced` select the respective preferences. Build requires the advanced layout, allowed downloads and allowed builds.
+- `auto` chooses the beginner layout for standalone files and advanced layout for projects. `beginner` and `advanced` select the respective preferences. Build requires allowed downloads and allowed builds, and is hidden by `beginner`.
 - `exam` disables editable Python selection, installation, downloads, Build, history and recovery. Provide the approved booklet and check the hash. It does not restrict Python code, the OS or saved files. A separate account is still necessary.
 - For shared logins, disable recent lists and use `recovery_days = 0`. Separate logins are preferable. Drafts are local JSON in the user app-data recovery folder. Old drafts expire on startup with recovery enabled. Disabling recovery does not erase existing drafts.
 - The anonymous PDF option removes header paths and login metadata. Source text and filenames can still identify pupils. Identified hand-in adds the chosen ID and shows paths only when allowed. ZIP includes selected Python files only.

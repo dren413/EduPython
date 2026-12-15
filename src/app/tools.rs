@@ -1,13 +1,10 @@
 use super::*;
 
 impl EduPythonApp {
-    pub(super) fn beginner(&self) -> bool {
-        let profile = if self.school.profile == "auto" {
-            &self.settings.layout
-        } else {
-            &self.school.profile
-        };
-        match profile.as_str() {
+    /// Single files and projects remember their panels separately. A school
+    /// profile can fix one of the two.
+    fn beginner(&self) -> bool {
+        match self.school.profile.as_str() {
             "beginner" => true,
             "advanced" => false,
             _ => self.project.as_ref().is_some_and(|p| p.loose),

@@ -259,7 +259,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn app(dir: &Path) -> EduPythonApp {
+    pub(super) fn app(dir: &Path) -> EduPythonApp {
         let ini = dir.join("test.ini");
         fs::write(
             &ini,
@@ -366,31 +366,71 @@ mod drop_tests {
         }
     }
 
+    /// Runs the test again in a process with its own home folder, where it gets
+    /// that folder. `None`: that run passed, nothing left to do.
+    fn isolated(test: &str) -> Option<PathBuf> {
+        let key = "EDUPYTHON_DROP_TEST_HOME";
+        if let Some(home) = std::env::var_os(key).map(PathBuf::from) {
+            assert!(dirs::config_dir().unwrap().starts_with(&home) && dirs::data_local_dir().unwrap().starts_with(&home));
+            return Some(home);
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().canonicalize().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("app::files::drop_tests::{test}")])
+            .env(key, &dir)
+            .env("HOME", &dir)
+            .env("XDG_CONFIG_HOME", &dir)
+            .env("XDG_DATA_HOME", &dir)
+            .output()
+            .unwrap();
+        assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"), "{result:?}");
+        None
+    }
+
+    #[test]
+    fn new_file_goes_in_the_project_or_stays_on_its_own() {
+        // Creating a file saves the settings: never the real ones.
+        let Some(home) = isolated("new_file_goes_in_the_project_or_stays_on_its_own") else { return };
+        let mut a = tests::app(&home);
+        let dialog = |a: &mut EduPythonApp| {
+            a.new_file();
+            let Some(Dialog::NewFile { name, folder, .. }) = a.dialog.take() else { panic!() };
+            (name, folder)
+        };
+        // In a project, with unsaved work that must stay.
+        let p = Project::create(&home, "P", Template::Classes, "").unwrap();
+        let dir = p.dir.clone();
+        a.project = Some(p);
+        a.project.as_mut().unwrap().files[0].text = "draft".into();
+        let (name, folder) = dialog(&mut a);
+        assert_eq!((name.as_str(), Path::new(&folder)), ("", dir.as_path()));
+        assert!(a.create_file(&folder, "main.py", Template::Empty, &folder).is_err());
+        a.create_file(&folder, "ball", Template::Empty, &folder).unwrap();
+        let p = a.project.as_mut().unwrap();
+        assert!(!p.loose && p.files[0].text == "draft" && p.member_index("ball.py").is_ok());
+        assert_eq!(p.path_of(a.active), dir.join("ball.py"));
+        // Another folder: a tab that does not belong to the project.
+        let other = home.join("other");
+        a.create_file(&other.to_string_lossy(), "solo", Template::Empty, &folder).unwrap();
+        let p = a.project.as_ref().unwrap();
+        assert!(!p.loose && p.files[a.active].external.is_some() && other.join("solo.py").is_file());
+        // Without a project: next to the open single file.
+        a.project = None;
+        a.active = 0;
+        a.create_file(&other.to_string_lossy(), "main", Template::Empty, "").unwrap();
+        assert!(a.project.as_ref().unwrap().loose);
+        let (name, folder) = dialog(&mut a);
+        assert_eq!((name.as_str(), Path::new(&folder)), ("main2.py", other.as_path()));
+        a.create_file(&folder, &name, Template::Empty, &folder).unwrap();
+        assert_eq!(a.project.as_ref().unwrap().files.len(), 2);
+    }
+
     #[test]
     fn dropping_a_booklet_opens_the_panel_and_keeps_a_safe_offline_copy() {
         // Use an isolated profile for a real save and reopen. Never change
         // process-wide HOME in a test runner shared with other tests.
-        let key = "EDUPYTHON_DROP_TEST_HOME";
-        let Some(home) = std::env::var_os(key).map(PathBuf::from) else {
-            let tmp = tempfile::tempdir().unwrap();
-            let dir = tmp.path().canonicalize().unwrap();
-            let result = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "app::files::drop_tests::dropping_a_booklet_opens_the_panel_and_keeps_a_safe_offline_copy",
-                ])
-                .env(key, &dir)
-                .env("HOME", &dir)
-                .env("XDG_CONFIG_HOME", &dir)
-                .env("XDG_DATA_HOME", &dir)
-                .output()
-                .unwrap();
-            assert!(
-                result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
-                "{result:?}"
-            );
-            return;
-        };
+        let Some(home) = isolated("dropping_a_booklet_opens_the_panel_and_keeps_a_safe_offline_copy") else { return };
         assert!(dirs::config_dir().unwrap().starts_with(&home));
         assert!(dirs::data_local_dir().unwrap().starts_with(&home));
         let ctx = Context::default();

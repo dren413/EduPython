@@ -90,19 +90,13 @@ fn french(label: &str) -> &str {
         "Booklet" => "Livret",
         "Focus" => "Code seul",
         "Quit" => "Quitter",
-        "New Python File…" => "Nouveau fichier Python…",
-        "Open Python File…" => "Ouvrir un fichier Python…",
         "New Project…" => "Nouveau projet…",
         "Open Project…" => "Ouvrir un projet…",
-        "Open Project Folder…" => "Ouvrir un dossier de projet…",
-        "New File in Project…" => "Nouveau fichier dans le projet…",
         "Open Recent" => "Ouvertures récentes",
         "Clear history" => "Effacer l’historique",
         "Print…" => "Imprimer…",
         "Print" => "Imprimer",
-        "Export as PDF…" => "Exporter en PDF…",
         "Export as PDF" => "Exporter en PDF",
-        "Export assignment ZIP…" => "Exporter le devoir en ZIP…",
         "Python Interpreter" => "Interpréteur Python",
         "Python Interpreter…" => "Interpréteur Python…",
         "Undo" => "Annuler",
@@ -117,7 +111,6 @@ fn french(label: &str) -> &str {
         "Keyboard Shortcuts" => "Raccourcis clavier",
         "About EduPython" => "À propos d’EduPython",
         "File…" => "Fichier…",
-        "Python File…" => "Fichier Python…",
         "Project…" => "Projet…",
         "Write Python, run it, and see your classes as UML." => {
             "Écris et exécute du code Python et visualise tes classes en UML."
@@ -138,7 +131,6 @@ fn french(label: &str) -> &str {
         "Start with:" => "Commencer avec",
         "File name:" => "Nom du fichier",
         "Saved in:" => "Dossier",
-        "New Python File" => "Nouveau fichier Python",
         "Change…" => "Modifier…",
         "Create" => "Créer",
         "Cancel" => "Annuler",
@@ -254,15 +246,9 @@ fn french(label: &str) -> &str {
         "Run the main project file" => "Exécuter le fichier principal",
         "Find and replace in code" => "Rechercher et remplacer dans le code",
         "Focus on code" => "Code seul",
-        "New Python file" => "Nouveau fichier Python",
-        "Open Python file" => "Ouvrir un fichier Python",
         "New / open project" => "Créer / ouvrir un projet",
         "Close file" => "Fermer le fichier",
         "Print selected files" => "Imprimer la sélection",
-        "Layout" => "Disposition",
-        "Automatic" => "Automatique",
-        "Beginner (2CB)" => "Débutant (2CB)",
-        "Advanced (1CB)" => "Avancé (1CB)",
         "Add attribute…" => "Ajouter un attribut…",
         "Add method…" => "Ajouter une méthode…",
         "Go to constructor" => "Aller au constructeur",
@@ -287,8 +273,6 @@ fn french(label: &str) -> &str {
         "Where should the project be created?" => "Où créer le projet ?",
         "Where should the file be saved?" => "Où enregistrer le fichier ?",
         "Choose the Python program" => "Choisir l’interpréteur Python",
-        "New Python file or project" => "Nouveau fichier Python ou projet",
-        "Open a project folder or a Python file" => "Ouvrir un dossier de projet ou un fichier Python",
         "Stop the program (Shift+F5)" => "Arrêter le programme (Maj+F5)",
         "Light / dark mode" => "Mode clair ou sombre",
         "No booklet found. Click to see how to get it." => "Livret introuvable. Clique ici pour en ajouter un.",
@@ -369,11 +353,8 @@ fn french(label: &str) -> &str {
         "bundled" => "intégré",
         "chosen by you" => "sélectionné par toi",
         "found automatically" => "détecté automatiquement",
-        "A Python editor for classes 2CB (code) and 1CB (classes, UML, pygame)." => {
-            "Un éditeur Python pour les classes de 2CB (programmation) et de 1CB (classes, UML et pygame)."
-        }
+        "A Python editor for schools, from first programs to classes, UML and pygame." => "Un éditeur Python pour l’école, des premiers programmes aux classes, à l’UML et à pygame.",
         "On a Mac, Ctrl and ⌘ both work." => "Sur Mac, les touches Ctrl et ⌘ fonctionnent toutes les deux.",
-        "New file (next to the open one)" => "Nouveau fichier dans le même dossier",
         "Zoom the code or the booklet (under the mouse)" => "Zoom sur le code ou le livret sous le pointeur",
         "Comment / uncomment lines" => "Commenter ou décommenter les lignes",
         "Indent / unindent (also several lines)" => "Augmenter ou réduire le retrait d’une ou plusieurs lignes",
@@ -412,8 +393,8 @@ fn french(label: &str) -> &str {
         "Still looking for Python… try again in a moment." => {
             "Recherche de Python en cours. Réessaie dans un instant."
         }
-        "No Python 3 interpreter was found. Install Python from python.org, or choose one in File > Python Interpreter…" => {
-            "Interpréteur Python 3 introuvable. Installe Python depuis python.org ou sélectionne un interpréteur dans Fichier > Interpréteur Python…"
+        "No Python 3 interpreter was found. Install Python from python.org, or choose one in Help > Python Interpreter…" => {
+            "Interpréteur Python 3 introuvable. Installe Python depuis python.org ou sélectionne un interpréteur dans Aide > Interpréteur Python…"
         }
         "No Python 3 interpreter was found. Please tell your teacher." => {
             "Interpréteur Python 3 introuvable. Préviens ton professeur."
@@ -517,6 +498,15 @@ fn french(label: &str) -> &str {
         "Syntax check unavailable" => "Vérification de la syntaxe indisponible",
         "Unreachable code" => "Code inaccessible",
         "Console" => "Console",
+        "New File…" => "Nouveau fichier…",
+        "Open File…" => "Ouvrir un fichier…",
+        "Export" => "Exporter",
+        "PDF…" => "PDF…",
+        "Assignment ZIP…" => "Devoir en ZIP…",
+        "New file" => "Nouveau fichier",
+        "Open file" => "Ouvrir un fichier",
+        "New file or project" => "Nouveau fichier ou projet",
+        "Open a file or a project folder" => "Ouvrir un fichier ou un dossier de projet",
         "Language" => "Langue",
         "e.g. player.py" => "p. ex. joueur.py",
         "Exercises" => "Exercices",

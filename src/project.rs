@@ -233,7 +233,7 @@ pub fn create_python_file(folder: &Path, name: &str, template: Template) -> Resu
     }
     let path = folder.join(&name);
     if path.exists() {
-        return Err(crate::lang::tr!("'{name}' already exists there. Choose another name, or open it with Open Python File.", "« {name} » existe déjà. Choisis un autre nom ou utilise « Ouvrir un fichier Python ».", "„{name}“ gibt es dort bereits. Wähle einen anderen Namen oder verwende „Python-Datei öffnen“."));
+        return Err(crate::lang::tr!("'{name}' already exists there. Choose another name, or open it with File > Open.", "« {name} » existe déjà. Choisis un autre nom ou utilise Fichier > Ouvrir.", "„{name}“ gibt es dort bereits. Wähle einen anderen Namen oder verwende Datei > Öffnen."));
     }
     fs::create_dir_all(folder).map_err(|e| crate::lang::tr!("Could not create the folder: {e}", "Impossible de créer le dossier. {e}", "Der Ordner konnte nicht erstellt werden: {e}"))?;
     create_new(&path, template.code().as_bytes()).map_err(|e| crate::lang::tr!("Could not create {name}: {e}", "Impossible de créer {name}. {e}", "{name} konnte nicht erstellt werden: {e}"))?;

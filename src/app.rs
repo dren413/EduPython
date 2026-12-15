@@ -40,15 +40,13 @@ pub const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 enum Pending {
     Close,
     NewProject,
-    NewPythonFile,
     OpenProject(Option<PathBuf>),
 }
 
 enum Dialog {
     NewProject { name: String, file: String, location: String, template: Template, error: String },
-    NewFile { name: String, error: String },
-    /// A Python file on its own (no project); `offered` is the folder first shown.
-    NewPythonFile { name: String, template: Template, folder: String, offered: String, error: String },
+    /// A Python file in the open project or on its own; `offered` is the folder first shown.
+    NewFile { name: String, template: Template, folder: String, offered: String, error: String },
     RenameFile { idx: usize, name: String, error: String },
     ConfirmDeleteFile { idx: usize },
     ConfirmCloseFile { idx: usize },
@@ -421,11 +419,13 @@ impl EduPythonApp {
         }
     }
 
-    /// Where the New Python File dialog starts: next to the open file, else
-    /// the folder chosen last, else the projects folder, else Documents.
+    /// Where the New File dialog starts: in the open project, next to the open
+    /// file, else the folder chosen last, else the projects folder, else Documents.
     fn new_file_folder(&self) -> String {
-        let beside_open_file = self.project.as_ref().filter(|p| p.loose).and_then(|p| p.path_of(self.active).parent().map(Path::to_path_buf));
-        beside_open_file
+        let here = self.project.as_ref().and_then(|p| {
+            if p.loose { p.path_of(self.active).parent().map(Path::to_path_buf) } else { Some(p.dir.clone()) }
+        });
+        here
             .or_else(|| self.settings.files_folder.as_ref().map(PathBuf::from).filter(|d| d.is_dir()))
             .or_else(|| self.projects_folder())
             .or_else(dirs::document_dir)
@@ -433,24 +433,41 @@ impl EduPythonApp {
             .unwrap_or_default()
     }
 
-    /// New Python file on its own. Replacing an open project first asks
-    /// about unsaved changes; next to open single files it opens in a new tab.
-    fn new_python_file(&mut self) {
-        if self.project.as_ref().is_some_and(|p| !p.loose) {
-            self.request(Pending::NewPythonFile);
+    /// New File everywhere (menu, toolbar, "+" tab, Ctrl+N, Ctrl+T). It opens in
+    /// a new tab, so an open project stays open.
+    fn new_file(&mut self) {
+        let folder = self.new_file_folder();
+        let name = if self.in_project() {
+            String::new() // usually a class: the name is up to the pupil
         } else {
-            self.perform(Pending::NewPythonFile);
-        }
+            let free = (1..).map(|n| if n == 1 { "main.py".to_string() } else { format!("main{n}.py") });
+            free.take(100).find(|n| !Path::new(&folder).join(n).exists()).unwrap_or_default()
+        };
+        self.dialog = Some(Dialog::NewFile { name, template: Template::Empty, offered: folder.clone(), folder, error: String::new() });
     }
 
-    /// The "+" tab button and Ctrl+T: a file in the project, or (for single
-    /// files) a new Python file next to the open one.
-    fn new_tab_file(&mut self) {
-        match &self.project {
-            Some(p) if p.loose => self.new_python_file(),
-            Some(_) => self.dialog = Some(Dialog::NewFile { name: String::new(), error: String::new() }),
-            None => {}
+    /// A project folder is open (not only single files).
+    fn in_project(&self) -> bool {
+        self.project.as_ref().is_some_and(|p| !p.loose)
+    }
+
+    /// Create the file of the New File dialog and open it in a tab.
+    fn create_file(&mut self, folder: &str, name: &str, template: Template, offered: &str) -> Result<(), String> {
+        let folder = Path::new(folder.trim());
+        if let Some(p) = self.project.as_mut().filter(|p| !p.loose && folder.components().eq(p.dir.components())) {
+            self.active = p.add_file(name)?;
+        } else {
+            let path = create_python_file(folder, name, template)?;
+            self.settings.remember_files_folder(&folder.to_string_lossy(), offered, self.school.projects_folder.as_deref());
+            self.settings.add_recent_file(&path.to_string_lossy());
+            match self.project.as_mut() {
+                Some(p) => self.active = p.open_file(&path)?,
+                None => self.set_project(Project::open_single(&path)?),
+            }
+            self.settings.save();
         }
+        self.uml_stale = true;
+        Ok(())
     }
 
     fn open_recent_file(&mut self, file: &str) {
@@ -467,18 +484,6 @@ impl EduPythonApp {
         match p {
             Pending::Close => {
                 self.allow_close = true;
-            }
-            Pending::NewPythonFile => {
-                let folder = self.new_file_folder();
-                let free = (1..).map(|n| if n == 1 { "main.py".to_string() } else { format!("main{n}.py") });
-                let name = free.take(100).find(|n| !Path::new(&folder).join(n).exists()).unwrap_or_default();
-                self.dialog = Some(Dialog::NewPythonFile {
-                    name,
-                    template: Template::Empty,
-                    offered: folder.clone(),
-                    folder,
-                    error: String::new(),
-                });
             }
             Pending::NewProject => {
                 let location = self.new_project_location();
@@ -553,7 +558,7 @@ impl EduPythonApp {
             Some(info) if info.source == Source::NotFound => {
                 if self.school.allow_change {
                     self.error(
-                        t("No Python 3 interpreter was found. Install Python from python.org, or choose one in File > Python Interpreter…"),
+                        t("No Python 3 interpreter was found. Install Python from python.org, or choose one in Help > Python Interpreter…"),
                     );
                 } else {
                     self.error(t("No Python 3 interpreter was found. Please tell your teacher."));
@@ -1119,8 +1124,8 @@ impl EduPythonApp {
         if pressed(shortcut(cmd | Modifiers::SHIFT, Key::N)) {
             self.request(Pending::NewProject);
         }
-        if pressed(shortcut(cmd, Key::N)) {
-            self.new_python_file();
+        if pressed(shortcut(cmd, Key::N)) || pressed(shortcut(cmd, Key::T)) {
+            self.new_file();
         }
         // Before Ctrl+O, which would also match with Shift.
         if pressed(shortcut(cmd | Modifiers::SHIFT, Key::O)) {
@@ -1142,9 +1147,6 @@ impl EduPythonApp {
         }
         if self.project.is_some() && pressed(shortcut(cmd, Key::P)) {
             self.begin_print(false);
-        }
-        if self.project.is_some() && pressed(shortcut(cmd, Key::T)) {
-            self.new_tab_file();
         }
         if self.project.is_some() && pressed(shortcut(cmd, Key::W)) {
             self.dialog = Some(Dialog::ConfirmCloseFile { idx: self.active });
@@ -1172,23 +1174,24 @@ impl EduPythonApp {
         let has_project = self.project.is_some();
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(t("File"), |ui| {
-                if ui.add(egui::Button::new(t("New Python File…")).shortcut_text(ctx.format_shortcut(&shortcut(Modifiers::COMMAND, Key::N)))).clicked() {
-                    self.new_python_file();
-                }
-                if ui.add(egui::Button::new(t("Open Python File…")).shortcut_text(ctx.format_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::O)))).clicked() {
-                    self.open_file_dialog();
-                }
-                if ui.add_enabled(self.school.can_choose_booklet(), egui::Button::new(t("Open booklet PDF…")))
-                    .on_disabled_hover_text(t(BOOKLET_LOCKED)).clicked() {
-                    self.choose_booklet();
-                }
-                ui.separator();
-                if ui.add(egui::Button::new(t("New Project…")).shortcut_text(ctx.format_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::N)))).clicked() {
-                    self.request(Pending::NewProject);
-                }
-                if ui.add(egui::Button::new(t("Open Project…")).shortcut_text(ctx.format_shortcut(&shortcut(Modifiers::COMMAND, Key::O)))).clicked() {
-                    self.request(Pending::OpenProject(None));
-                }
+                let item = |label: &str, m: Modifiers, k: Key| egui::Button::new(t(label).to_owned()).shortcut_text(ctx.format_shortcut(&shortcut(m, k)));
+                let cmd = Modifiers::COMMAND;
+                ui.menu_button(t("New"), |ui| {
+                    if ui.add(item("File…", cmd, Key::N)).clicked() {
+                        self.new_file();
+                    }
+                    if ui.add(item("Project…", cmd | Modifiers::SHIFT, Key::N)).clicked() {
+                        self.request(Pending::NewProject);
+                    }
+                });
+                ui.menu_button(t("Open"), |ui| {
+                    if ui.add(item("File…", cmd | Modifiers::SHIFT, Key::O)).clicked() {
+                        self.open_file_dialog();
+                    }
+                    if ui.add(item("Project…", cmd, Key::O)).clicked() {
+                        self.request(Pending::OpenProject(None));
+                    }
+                });
                 let recent_files = self.settings.recent_files.clone();
                 let recent_projects = self.settings.recent_projects.clone();
                 ui.add_enabled_ui(!recent_files.is_empty() || !recent_projects.is_empty(), |ui| {
@@ -1201,53 +1204,42 @@ impl EduPythonApp {
                         if !recent_files.is_empty() && !recent_projects.is_empty() {
                             ui.separator();
                         }
-                        for r in recent_projects {
-                            if ui.button(recent_label(&r, self.school.show_paths)).clicked() {
-                                self.request(Pending::OpenProject(Some(PathBuf::from(&r))));
+                        for r in &recent_projects {
+                            if ui.button(recent_label(r, self.school.show_paths)).clicked() {
+                                self.request(Pending::OpenProject(Some(PathBuf::from(r))));
                             }
+                        }
+                        ui.separator();
+                        if ui.button(t("Clear history")).clicked() {
+                            self.settings.clear_history();
+                            self.settings.save();
+                            self.console.clear();
                         }
                     });
                 });
-                if (!self.settings.recent_files.is_empty() || !self.settings.recent_projects.is_empty()) && ui.button(t("Clear history")).clicked() {
-                    self.settings.clear_history();
-                    self.settings.save();
-                    self.console.clear();
-                }
-                if ui.add_enabled(has_project, egui::Button::new(t("Save")).shortcut_text(ctx.format_shortcut(&shortcut(Modifiers::COMMAND, Key::S)))).clicked() {
+                ui.separator();
+                if ui.add_enabled(has_project, item("Save", cmd, Key::S)).clicked() {
                     self.save();
                 }
-                ui.separator();
-                // Single files: New Python File does the same (next to the open file).
-                if self.project.as_ref().is_some_and(|p| !p.loose)
-                    && ui.add(egui::Button::new(t("New File in Project…")).shortcut_text(ctx.format_shortcut(&shortcut(Modifiers::COMMAND, Key::T)))).clicked()
-                {
-                    self.new_tab_file();
-                }
-                if ui.add_enabled(has_project, egui::Button::new(t("Print…")).shortcut_text(ctx.format_shortcut(&shortcut(Modifiers::COMMAND, Key::P)))).clicked() {
+                if ui.add_enabled(has_project, item("Print…", cmd, Key::P)).clicked() {
                     self.begin_print(false);
                 }
-                if ui.add_enabled(has_project, egui::Button::new(t("Export as PDF…"))).clicked() {
-                    self.begin_print(true);
-                }
-                if ui.add_enabled(has_project, egui::Button::new(t("Export assignment ZIP…"))).clicked() {
-                    self.begin_print(true);
-                    if let Some(Dialog::Print{zip,..}) = &mut self.dialog { *zip=true; }
-                }
-                if self.school.allow_build && !self.beginner() && ui.add_enabled(has_project && !self.is_running(), egui::Button::new(crate::build_exe::menu_label())).clicked() {
-                    let p = self.project.as_ref().unwrap();
-                    let text = p.files.get(self.active).map(|f| f.text.as_str()).unwrap_or("");
-                    self.dialog = Some(Dialog::BuildExe { console: crate::build_exe::needs_console(text) });
-                }
-                ui.separator();
-                if ui.button(if self.school.allow_change { t("Python Interpreter…") } else { t("Python Interpreter") }).clicked() {
-                    let input = self
-                        .settings
-                        .python_command
-                        .clone()
-                        .or_else(|| self.python.as_ref().map(|p| p.exec.command.clone()))
-                        .unwrap_or_default();
-                    self.dialog = Some(Dialog::Python { input, error: String::new() });
-                }
+                ui.add_enabled_ui(has_project, |ui| {
+                    ui.menu_button(t("Export"), |ui| {
+                        if ui.button(t("PDF…")).clicked() {
+                            self.begin_print(true);
+                        }
+                        if ui.button(t("Assignment ZIP…")).clicked() {
+                            self.begin_print(true);
+                            if let Some(Dialog::Print { zip, .. }) = &mut self.dialog { *zip = true; }
+                        }
+                        if self.school.allow_build && self.school.profile != "beginner" && ui.add_enabled(!self.is_running(), egui::Button::new(crate::build_exe::menu_label())).clicked() {
+                            let p = self.project.as_ref().unwrap();
+                            let text = p.files.get(self.active).map(|f| f.text.as_str()).unwrap_or("");
+                            self.dialog = Some(Dialog::BuildExe { console: crate::build_exe::needs_console(text) });
+                        }
+                    });
+                });
                 ui.separator();
                 if ui.button(t("Quit")).clicked() {
                     ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -1285,21 +1277,13 @@ impl EduPythonApp {
                 if ui.checkbox(&mut dark, t("Dark mode")).changed() {
                     self.set_dark(&ctx, dark);
                 }
-                if self.school.profile == "auto" {
-                    ui.menu_button(t("Layout"), |ui| {
-                        for (value,label) in [("auto","Automatic"),("beginner","Beginner (2CB)"),("advanced","Advanced (1CB)")] {
-                            if ui.selectable_label(self.settings.layout == value, t(label)).clicked() {
-                                self.settings.layout=value.into();
-                                self.focus_code=false;
-                                self.prefer_booklet=false;
-                                self.settings.save();
-                            }
-                        }
-                    });
-                }
                 let (mut uml, mut booklet) = self.panel_prefs();
                 if ui.checkbox(&mut uml, t("UML class diagram")).changed() { self.set_panel(false,uml); }
                 if ui.checkbox(&mut booklet, t("Booklet")).changed() { self.set_panel(true,booklet); }
+                if ui.add_enabled(self.school.can_choose_booklet(), egui::Button::new(t("Open booklet PDF…")))
+                    .on_disabled_hover_text(t(BOOKLET_LOCKED)).clicked() {
+                    self.choose_booklet();
+                }
                 if ui.checkbox(&mut self.settings.uml_grid, t("UML grid")).changed() { self.settings.save(); }
                 ui.checkbox(&mut self.focus_code, t("Focus on code (F11)"));
                 ui.separator();
@@ -1313,6 +1297,15 @@ impl EduPythonApp {
                 });
             });
             ui.menu_button(t("Help"), |ui| {
+                if ui.button(if self.school.allow_change { t("Python Interpreter…") } else { t("Python Interpreter") }).clicked() {
+                    let input = self
+                        .settings
+                        .python_command
+                        .clone()
+                        .or_else(|| self.python.as_ref().map(|p| p.exec.command.clone()))
+                        .unwrap_or_default();
+                    self.dialog = Some(Dialog::Python { input, error: String::new() });
+                }
                 if ui.button(t("School setup and diagnostics")).clicked() { self.start_diagnostics(&ctx); }
                 if ui.button(t("Keyboard Shortcuts")).clicked() {
                     self.dialog = Some(Dialog::Shortcuts);
@@ -1336,22 +1329,22 @@ impl EduPythonApp {
                 ui.label(RichText::new(format!("— {name}")).weak());
             }
             if width > 1100.0 { ui.separator(); }
-            let new = ui.add(IconButton::new(Icon::New).text(t("New"))).on_hover_text(t("New Python file or project"));
+            let new = ui.add(IconButton::new(Icon::New).text(t("New"))).on_hover_text(t("New file or project"));
             egui::Popup::menu(&new).show(|ui| {
-                if ui.button(t("Python File…")).clicked() {
-                    self.new_python_file();
+                if ui.button(t("File…")).clicked() {
+                    self.new_file();
                 }
                 if ui.button(t("Project…")).clicked() {
                     self.request(Pending::NewProject);
                 }
             });
-            let open = ui.add(IconButton::new(Icon::Open).text(t("Open"))).on_hover_text(t("Open a project folder or a Python file"));
+            let open = ui.add(IconButton::new(Icon::Open).text(t("Open"))).on_hover_text(t("Open a file or a project folder"));
             egui::Popup::menu(&open).show(|ui| {
-                if ui.button(t("Project…")).clicked() {
-                    self.request(Pending::OpenProject(None));
-                }
                 if ui.button(t("File…")).clicked() {
                     self.open_file_dialog();
+                }
+                if ui.button(t("Project…")).clicked() {
+                    self.request(Pending::OpenProject(None));
                 }
             });
             let dirty = self.is_dirty();
@@ -1533,7 +1526,7 @@ impl EduPythonApp {
             }
         });
         if new_file {
-            self.new_tab_file();
+            self.new_file();
         }
     }
 
@@ -1654,11 +1647,11 @@ impl EduPythonApp {
             ui.add_space(14.0);
             let big = |text: &str| RichText::new(text).size(16.0);
             let size = egui::vec2(240.0, 36.0);
-            if ui.add(IconButton::new(Icon::New).text(big(t("New Python File…"))).min_size(size)).clicked() {
-                self.new_python_file();
+            if ui.add(IconButton::new(Icon::New).text(big(t("New File…"))).min_size(size)).clicked() {
+                self.new_file();
             }
             ui.add_space(6.0);
-            if ui.add(IconButton::new(Icon::Open).text(big(t("Open Python File…"))).min_size(size)).clicked() {
+            if ui.add(IconButton::new(Icon::Open).text(big(t("Open File…"))).min_size(size)).clicked() {
                 self.open_file_dialog();
             }
             ui.add_space(4.0);
@@ -1670,7 +1663,7 @@ impl EduPythonApp {
                 self.request(Pending::NewProject);
             }
             ui.add_space(6.0);
-            if ui.add(IconButton::new(Icon::Open).text(big(t("Open Project Folder…"))).min_size(size)).clicked() {
+            if ui.add(IconButton::new(Icon::Open).text(big(t("Open Project…"))).min_size(size)).clicked() {
                 self.request(Pending::OpenProject(None));
             }
 
@@ -1778,17 +1771,22 @@ impl EduPythonApp {
                     }
                     keep &= !cancel;
                 }
-                Dialog::NewPythonFile { name, template, folder, offered, error } => {
-                    ui.heading(t("New Python File"));
+                Dialog::NewFile { name, template, folder, offered, error } => {
+                    let in_project = self.in_project();
+                    ui.heading(t("New File"));
                     ui.add_space(6.0);
                     ui.label(t("File name:"));
-                    let r = ui.add(egui::TextEdit::singleline(name).hint_text(t("e.g. ex3_9.py")).desired_width(f32::INFINITY));
+                    let r = ui.add(egui::TextEdit::singleline(name).hint_text(t(if in_project { "e.g. player.py" } else { "e.g. ex3_9.py" })).desired_width(f32::INFINITY));
                     if ui.memory(|m| m.focused().is_none()) {
                         r.request_focus();
                     }
-                    ui.label(t("Start with:"));
-                    for t in Template::MAIN {
-                        ui.radio_value(template, t, crate::lang::t(t.label()));
+                    if in_project {
+                        ui.label(RichText::new(t("Tip for 1CB: put each class in its own file, e.g. ball.py for class Ball.")).weak().small());
+                    } else {
+                        ui.label(t("Start with:"));
+                        for t in Template::MAIN {
+                            ui.radio_value(template, t, crate::lang::t(t.label()));
+                        }
                     }
                     ui.label(t("Saved in:"));
                     ui.horizontal(|ui| {
@@ -1806,44 +1804,8 @@ impl EduPythonApp {
                     show_error(ui, error);
                     let (ok, cancel) = ok_cancel(ui, t("Create"), enter);
                     if ok {
-                        match create_python_file(Path::new(folder.trim()), name, *template) {
-                            Ok(path) => {
-                                self.settings.remember_files_folder(folder.trim(), offered, self.school.projects_folder.as_deref());
-                                self.settings.add_recent_file(&path.to_string_lossy());
-                                match self.project.as_mut().filter(|p| p.loose) {
-                                    // Next to other single files: one more tab.
-                                    Some(p) => match p.open_file(&path) {
-                                        Ok(i) => self.active = i,
-                                        Err(e) => self.error(e),
-                                    },
-                                    None => match Project::open_single(&path) {
-                                        Ok(p) => self.set_project(p),
-                                        Err(e) => self.error(e),
-                                    },
-                                }
-                                self.settings.save();
-                                self.uml_stale = true;
-                                keep = false;
-                            }
-                            Err(e) => *error = e,
-                        }
-                    }
-                    keep &= !cancel;
-                }
-                Dialog::NewFile { name, error } => {
-                    ui.heading(t("New File"));
-                    ui.label(t("File name:"));
-                    let r = ui.add(egui::TextEdit::singleline(name).hint_text(t("e.g. player.py")).desired_width(f32::INFINITY));
-                    r.request_focus();
-                    ui.label(RichText::new(crate::lang::t("Tip for 1CB: put each class in its own file, e.g. ball.py for class Ball.")).weak().small());
-                    show_error(ui, error);
-                    let (ok, cancel) = ok_cancel(ui, t("Create"), enter);
-                    if ok {
-                        match self.project.as_mut().unwrap().add_file(name) {
-                            Ok(i) => {
-                                self.active = i;
-                                keep = false;
-                            }
+                        match self.create_file(folder, name, *template, offered) {
+                            Ok(()) => keep = false,
                             Err(e) => *error = e,
                         }
                     }
@@ -2113,7 +2075,7 @@ impl EduPythonApp {
                         ui.hyperlink_to("edupython.lu", "https://edupython.lu");
                         ui.hyperlink_to("github.com/dren413/EduPython", "https://github.com/dren413/EduPython");
                         ui.add_space(6.0);
-                        ui.label(RichText::new(t("A Python editor for classes 2CB (code) and 1CB (classes, UML, pygame).")).weak());
+                        ui.label(RichText::new(t("A Python editor for schools, from first programs to classes, UML and pygame.")).weak());
                         ui.add_space(8.0);
                         if ui.button(t("Close")).clicked() || enter {
                             keep = false;
@@ -2136,10 +2098,9 @@ impl EduPythonApp {
                             ("F5  /  Ctrl+R", "Run the open file"),
                             ("Shift+F5", t("Stop")),
                             ("Ctrl+S", t("Save")),
-                            ("Ctrl+N", "New Python file"),
-                            ("Ctrl+Shift+O", "Open Python file"),
+                            ("Ctrl+N / Ctrl+T", "New file"),
+                            ("Ctrl+Shift+O", "Open file"),
                             ("Ctrl+Shift+N / Ctrl+O", "New / open project"),
-                            ("Ctrl+T", "New file (next to the open one)"),
                             ("Ctrl+W", "Close file"),
                             ("Ctrl+P", "Print selected files"),
                             ("Ctrl+F / Ctrl+H", "Find and replace in code"),

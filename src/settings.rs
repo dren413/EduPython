@@ -19,7 +19,6 @@ pub struct Settings {
     /// Read once from older settings files; replaced by `language`.
     #[serde(skip_serializing)]
     french: bool,
-    pub layout: String,
     pub show_booklet: bool,
     /// Dotted grid behind the UML diagram.
     pub uml_grid: bool,
@@ -73,7 +72,6 @@ impl Default for Settings {
             script_booklet: true,
             language: String::new(),
             french: false,
-            layout: "auto".into(),
             show_booklet: true,
             uml_grid: true,
             booklet_page: 0,

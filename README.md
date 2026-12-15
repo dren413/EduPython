@@ -31,11 +31,10 @@ UML class diagram. There is no web view, no Node.js, and nothing to install for 
 
 ## Getting started in 2.1
 
-1. Choose **New Python File** and name it `hello.py`.
+1. Choose **New File** and name it `hello.py`.
 2. Type `print("Moien!")` and press **F5**. The console should show `Moien!`.
 3. Try `name = input("Name? ")` followed by `print("Hello", name)` on the next line.
 
-Use **View → Layout** to choose Automatic, Beginner or Advanced when the school allows it.
 Single files start without UML. **F11** hides both side panels. EduPython starts in light
 mode and remembers your choice. Select **Français** or **Deutsch** on the start screen or
 under **View → Language** for French or German menus, dialogs, help and explanations of common Python errors. **Copy** in
@@ -67,7 +66,7 @@ when a long line wraps.
 - **F5** runs the current file. **F6** runs the main file in a project.
 - **Ctrl+F** or **Ctrl+H** finds and replaces literal, case-sensitive text in the active file.
   **Ctrl+Shift+F** searches the booklet.
-- **File → Export assignment ZIP** includes selected Python sources, including your current
+- **File → Export → Assignment ZIP** includes selected Python sources, including your current
   edits. Add images and other game assets separately. Review the file list before submitting.
 - **Help → School setup and diagnostics** checks imports, the booklet and the projects folder.
 - [School deployment and pilot checks](docs/site/school.md) · [Local website preview](docs/site/index.html)
@@ -98,7 +97,7 @@ when a long line wraps.
 - **Open File** (Ctrl+Shift+O): open single `.py` files without a project; they work like dropped files.
 - **Open with**: right-click a `.py` file > *Open with* > EduPython. (Windows exe: choose the exe once
   with *Choose another app*. Linux: run `install.sh` once.)
-- **New Python file** (Ctrl+N): one file on its own, no project folder (e.g. one file per 2CB exercise). Empty or the Pygame skeleton (window and game loop, as in the booklet). New files go next to the open one; the start screen lists recent files.
+- **New file** (Ctrl+N or Ctrl+T): with a project open, the file goes in the project. Otherwise it is a file on its own (e.g. one per exercise), next to the open one: empty or the Pygame skeleton (window and game loop, as in the booklet). *Change…* picks another folder. The start screen lists recent files.
 - **New project** (Ctrl+Shift+N): several files, classes and UML (1CB). Try the cinema ticket exercise, Classes or Pong.
 - **Python**: uses the built-in Python (release builds) or finds an installed one.
   Click the Python version in the toolbar to see the interpreter, all installed libraries with
@@ -107,7 +106,7 @@ when a long line wraps.
   numbers. Review the file checklist before exporting. Anonymous sharing uses file names and dates.
   Identified hand-in adds a pupil ID and, when allowed by school settings, full paths. Windows and macOS use the system's own print dialog;
   on Linux the PDF opens in the PDF viewer.
-- **Build .exe** (File menu, mainly for teachers): turns the open file and the files it imports into
+- **Build .exe** (File → Export, mainly for teachers): turns the open file and the files it imports into
   one program that runs without Python, e.g. the exam game in the pupils' exam folder, so they can
   try it before and while programming. It is compiled with [Nuitka](https://nuitka.net) (built in),
   which packages the program for distribution. Keep confidential exam solutions out of demos. It takes a few minutes; the first build on a Windows PC
@@ -124,7 +123,7 @@ when a long line wraps.
   If no booklet is installed, EduPython **downloads *Python reference.pdf* once** from
   edupython.lu (mirror: gashi.lu) into the user's app-data folder, so there is always one that
   works (also offline afterwards). To use your own booklet, **drop a PDF anywhere in the
-  window** or choose **File → Open booklet PDF…**. This opens the panel even when hidden
+  window** or choose **View → Open booklet PDF…**. This opens the panel even when hidden
   and saves an offline copy. You can replace a downloaded booklet the same way.
   A fixed booklet or exam configuration takes precedence. The empty panel's *For IT* section
   shows the three ways to install it for all users. A school can show

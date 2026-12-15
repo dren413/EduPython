@@ -402,7 +402,7 @@ fn print_linux(pdf: &[u8], title: &str) -> Result<bool, String> {
         .arg(&path)
         .spawn()
         .map(|_| true)
-        .map_err(|e| crate::lang::tr!("Could not open the PDF viewer ({e}). Use File > Export as PDF instead.", "Impossible d’ouvrir le lecteur PDF ({e}). Utilise Fichier > Exporter en PDF.", "Der PDF-Betrachter konnte nicht geöffnet werden ({e}). Verwende Datei > Als PDF exportieren."))
+        .map_err(|e| crate::lang::tr!("Could not open the PDF viewer ({e}). Use File > Export > PDF instead.", "Impossible d’ouvrir le lecteur PDF ({e}). Utilise Fichier > Exporter > PDF.", "Der PDF-Betrachter konnte nicht geöffnet werden ({e}). Verwende Datei > Exportieren > PDF."))
 }
 
 /// macOS: let PDFKit print our PDF with the standard print panel.
