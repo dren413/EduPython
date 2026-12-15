@@ -127,7 +127,7 @@ impl Console {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("›").font(font.clone()));
-                let hint = if running { "Type input for your program here and press Enter" } else { "Input (available while the program runs)" };
+                let hint = if running { crate::lang::t("Type input for your program here and press Enter") } else { crate::lang::t("Input (available while the program runs)") };
                 let resp = ui.add_enabled(
                     running,
                     egui::TextEdit::singleline(&mut self.input)

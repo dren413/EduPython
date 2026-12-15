@@ -32,7 +32,7 @@ impl Template {
 
     pub fn label(self) -> &'static str {
         match self {
-            Template::Script => "Script (2CB) – BMI with input, print and if",
+            Template::Script => "Script (2CB) – cinema tickets with input, print and if",
             Template::Classes => "Classes (1CB) – a class in its own file",
             Template::PygameSkeleton => "Pygame (Skeleton) – a window and the game loop",
             Template::Pygame => "Pygame (1CB) – Pong with Paddle and Ball classes",
@@ -60,8 +60,8 @@ impl Template {
     }
 }
 
-/// Exercise 3.9 (2CB): body mass index.
-const TEMPLATE_SCRIPT: &str = include_str!("../assets/templates/bmi.py");
+/// Beginner exercise using fictional ticket prices.
+const TEMPLATE_SCRIPT: &str = include_str!("../assets/templates/tickets.py");
 
 const TEMPLATE_CLASSES_MAIN: &str = r#"from point import Point
 
@@ -498,6 +498,9 @@ impl Project {
             return Err(format!("'{new_name}' already exists."));
         }
         if old_path.exists() {
+            if read_source(&old_path)? != self.files[idx].saved_text {
+                return Err("File changed on disk. Check the original before renaming.".into());
+            }
             fs::rename(&old_path, &new_path).map_err(|e| format!("Could not rename: {e}"))?;
         }
         if self.files[idx].external.is_some() {
@@ -515,6 +518,9 @@ impl Project {
         let name = self.files[idx].name.clone();
         let path = self.path_of(idx);
         if path.exists() {
+            if read_source(&path)? != self.files[idx].saved_text {
+                return Err("File changed on disk. Check the original before deleting.".into());
+            }
             fs::remove_file(&path).map_err(|e| format!("Could not delete {name}: {e}"))?;
         }
         self.files.remove(idx);

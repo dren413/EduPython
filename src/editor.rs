@@ -160,6 +160,7 @@ pub struct EditorOptions {
     pub error_line: Option<usize>,
     /// 1-based line to jump to this frame.
     pub goto_line: Option<usize>,
+    pub selection: Option<(usize, usize)>,
     pub bg: Color32,
 }
 
@@ -222,7 +223,11 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
     let gutter_active = if dark { Color32::from_gray(210) } else { Color32::from_gray(40) };
     let error_bg = if dark { Color32::from_rgba_unmultiplied(220, 60, 60, 60) } else { Color32::from_rgba_unmultiplied(230, 60, 60, 45) };
 
-    if let Some(line) = opts.goto_line {
+    if let Some((a,b)) = opts.selection {
+        let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
+        state.store(ui.ctx(), id);
+    } else if let Some(line) = opts.goto_line {
         let ci = char_index_of_line(text, line);
         let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
         state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(ci))));
@@ -312,7 +317,7 @@ pub fn show(ui: &mut Ui, id: Id, text: &mut String, opts: EditorOptions) -> Edit
                     painter.text(pos2(gutter.right() - 8.0, top), Align2::RIGHT_TOP, n.to_string(), font.clone(), color);
                 }
 
-                if let Some(line) = opts.goto_line {
+                if let Some(line) = opts.selection.map(|(i,_)|line_of_char(text,i)).or(opts.goto_line) {
                     let (top, bottom) = line_range(line);
                     ui.scroll_to_rect(Rect::from_x_y_ranges(gutter.x_range(), top..=bottom), Some(Align::Center));
                 }

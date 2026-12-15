@@ -1,11 +1,8 @@
 //! Print the code, or export it as a PDF (with syntax colors and line numbers).
 //!
-//! Every page has a header with the **full path of the file** and the login
-//! name, so a teacher correcting a pile of printouts knows whose code it is.
-//! Each file starts on a new page.
-//!
-//! The page is drawn once ([`draw_page`]) onto a [`Canvas`]:
-//! - PDF export: standard PDF fonts (Courier, Helvetica), nothing embedded.
+//! Sharing uses file names. Identified printouts can add pupil IDs and paths.
+//! Pages are drawn onto a Canvas. PDF uses standard fonts for WinAnsi text
+//! and embeds the editor's Hack font for other supported characters.
 //! - Printing on Windows: the native print dialog, then GDI (like Word does).
 //! - Printing on macOS: the native print dialog (PDFKit prints the PDF).
 //! - Printing on Linux: the PDF opens in the desktop's PDF viewer.
@@ -257,17 +254,53 @@ fn pdf_font_name(f: Font) -> Name<'static> {
     }
 }
 
-struct PdfCanvas {
+/// Add a Unicode font only when needed. Use the actual glyph ids from
+/// the editor font and a ToUnicode map so copying the PDF preserves code.
+fn embed_unicode(pdf: &mut Pdf, first: i32, glyphs: &std::collections::BTreeMap<u16, char>) {
+    use pdf_writer::types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap};
+    let id = |offset| Ref::new(first + offset);
+    let name = Name(b"Hack-Regular");
+    let system = SystemInfo {registry: Str(b"Adobe"), ordering: Str(b"Identity"), supplement:0};
+    pdf.type0_font(id(0)).base_font(name).encoding_predefined(Name(b"Identity-H"))
+        .descendant_font(id(1)).to_unicode(id(4));
+    pdf.cid_font(id(1)).subtype(CidFontType::Type2).base_font(name).system_info(system)
+        .font_descriptor(id(2)).default_width(600.0).cid_to_gid_map_predefined(Name(b"Identity"));
+    pdf.font_descriptor(id(2)).name(name).flags(FontFlags::SYMBOLIC | FontFlags::FIXED_PITCH)
+        .bbox(Rect::new(-560.0,-400.0,1100.0,1200.0)).ascent(928.0).descent(-236.0)
+        .cap_height(729.0).italic_angle(0.0).stem_v(80.0).font_file2(id(3));
+    let bytes=epaint_default_fonts::HACK_REGULAR;
+    pdf.stream(id(3), bytes).pair(Name(b"Length1"),bytes.len() as i32);
+    let mut cmap=UnicodeCmap::new(Name(b"HackUnicode"),system);
+    for (&glyph,&c) in glyphs { cmap.pair(glyph,c); }
+    pdf.stream(id(4), &cmap.finish());
+}
+
+fn needs_unicode(text:&str) -> bool {
+    !text.is_ascii() && text.chars().any(|c|c as u32>255 && win_ansi(&c.to_string())==b"?")
+}
+
+struct PdfCanvas<'a> {
+    face: &'a ttf_parser::Face<'static>,
+    glyphs: &'a mut std::collections::BTreeMap<u16,char>,
     content: Content,
     page_h: f32,
 }
 
-impl Canvas for PdfCanvas {
+impl Canvas for PdfCanvas<'_> {
     fn text(&mut self, x: f32, y: f32, font: Font, color: Color32, s: &str) {
         let (r, g, b) = rgb(color);
         self.content.set_fill_rgb(r, g, b);
-        self.content.begin_text().set_font(pdf_font_name(font), font.size()).next_line(x, self.page_h - y);
-        self.content.show(Str(&win_ansi(s)));
+        let (name, data) = if needs_unicode(s) {
+            let mut glyphs = Vec::new();
+            for c in s.chars() {
+                let glyph=self.face.glyph_index(c).or_else(||self.face.glyph_index('?')).unwrap().0;
+                self.glyphs.insert(glyph,c);
+                glyphs.extend_from_slice(&glyph.to_be_bytes());
+            }
+            (Name(b"Unicode"), glyphs)
+        } else { (pdf_font_name(font),win_ansi(s)) };
+        self.content.begin_text().set_font(name, font.size()).next_line(x, self.page_h - y);
+        self.content.show(Str(&data));
         self.content.end_text();
     }
 
@@ -309,10 +342,15 @@ pub fn make_pdf(files: &[PrintFile], info: &PrintInfo, title: &str) -> Vec<u8> {
         if !info.user.is_empty() { doc.author(TextStr(&info.user)); }
     }
 
+    let face=ttf_parser::Face::parse(epaint_default_fonts::HACK_REGULAR,0).unwrap();
+    let mut glyphs=std::collections::BTreeMap::new();
     let total = pages.len();
+    let unicode_id=8+2*total as i32;
     for (pi, page) in pages.iter().enumerate() {
         let page_id = page_ids[pi];
         let content_id = Ref::new(page_id.get() + 1);
+        let mut canvas = PdfCanvas { content: Content::new(), page_h: A4_H, face:&face, glyphs:&mut glyphs };
+        draw_page(&mut canvas, A4_W, page, files, info, pi + 1, total);
         let mut p = pdf.page(page_id);
         p.media_box(Rect::new(0.0, 0.0, A4_W, A4_H));
         p.parent(tree);
@@ -320,16 +358,16 @@ pub fn make_pdf(files: &[PrintFile], info: &PrintInfo, title: &str) -> Vec<u8> {
         {
             let mut resources = p.resources();
             let mut font_dict = resources.fonts();
+            if !canvas.glyphs.is_empty() { font_dict.pair(Name(b"Unicode"),Ref::new(unicode_id)); }
             for (f, id) in [Font::Code, Font::CodeItalic, Font::HeadBold, Font::Head].into_iter().zip(fonts) {
                 font_dict.pair(pdf_font_name(f), id);
             }
         }
         p.finish();
 
-        let mut canvas = PdfCanvas { content: Content::new(), page_h: A4_H };
-        draw_page(&mut canvas, A4_W, page, files, info, pi + 1, total);
         pdf.stream(content_id, &canvas.content.finish());
     }
+    if !glyphs.is_empty() { embed_unicode(&mut pdf,unicode_id,&glyphs); }
     pdf.finish()
 }
 
@@ -451,4 +489,12 @@ fn anonymous_pdf_omits_author_metadata() {
     let pdf=make_pdf(&[PrintFile{path:"hello.py".into(), text:"print(1)".into()}],
         &PrintInfo{user:String::new(), date:String::new()},"hello");
     assert!(!String::from_utf8_lossy(&pdf).contains("/Author"));
+}
+
+#[test]
+fn unicode_code_and_names_get_a_copyable_embedded_font() {
+    let bytes=make_pdf(&[PrintFile{path:"Žan.py".into(),text:"π = 3.14".into()}],
+        &PrintInfo{user:"Łukasz".into(),date:"today".into()},"code");
+    assert!(String::from_utf8_lossy(&bytes).contains("/ToUnicode"));
+    assert_eq!(hayro::hayro_syntax::Pdf::new(bytes).unwrap().pages().len(),1);
 }

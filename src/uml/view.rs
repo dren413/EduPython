@@ -130,13 +130,13 @@ impl UmlView {
         ui.horizontal_wrapped(|ui| {
             ui.strong("UML");
             ui.separator();
-            if ui.add(crate::icons::IconButton::new(crate::icons::Icon::Plus).text("Class")).on_hover_text("Add a new class").clicked() {
+            if ui.add(crate::icons::IconButton::new(crate::icons::Icon::Plus).text(crate::lang::t("Class"))).on_hover_text("Add a new class").clicked() {
                 action = Some(UmlAction::AddClass);
             }
-            if ui.button("Fit").on_hover_text("Show the whole diagram").clicked() {
+            if ui.button(crate::lang::t("Fit")).on_hover_text("Show the whole diagram").clicked() {
                 fit_clicked = true;
             }
-            if ui.button("Arrange").on_hover_text("Arrange all boxes automatically").clicked() {
+            if ui.button(crate::lang::t("Arrange")).on_hover_text("Arrange all boxes automatically").clicked() {
                 arrange_clicked = true;
             }
             if ui.button("−").clicked() {
@@ -146,7 +146,7 @@ impl UmlView {
             if ui.button("+").clicked() {
                 zoom_btn = 1.2;
             }
-            if ui.button("Export SVG…").on_hover_text("Save the diagram as an image (SVG)").clicked() {
+            if ui.button(crate::lang::t("Export SVG…")).on_hover_text("Save the diagram as an image (SVG)").clicked() {
                 action = Some(UmlAction::ExportSvg);
             }
         });
@@ -372,11 +372,11 @@ impl UmlView {
             ui.set_min_width(200.0);
             match &target {
                 Some((i, part)) => {
-                    let c = &classes[*i];
+                    let Some(c) = classes.get(*i) else {return};
                     ui.label(egui::RichText::new(&c.name).strong());
                     ui.separator();
                     if let Part::Method(m) = part {
-                        let method = &c.methods[*m];
+                        let Some(method) = c.methods.get(*m) else {return};
                         if ui.button(format!("Go to {}()", method.name)).clicked() {
                             action = Some(UmlAction::Goto { file: c.file.clone(), line: method.line });
                         }
@@ -389,39 +389,39 @@ impl UmlView {
                         }
                         ui.separator();
                     }
-                    if ui.button("Add attribute…").clicked() {
+                    if ui.button(crate::lang::t("Add attribute…")).clicked() {
                         action = Some(UmlAction::AddAttribute { class: c.name.clone() });
                     }
-                    if ui.button("Add method…").clicked() {
+                    if ui.button(crate::lang::t("Add method…")).clicked() {
                         action = Some(UmlAction::AddMethod { class: c.name.clone() });
                     }
                     match c.methods.iter().find(|m| m.name == "__init__") {
                         Some(init) => {
-                            if ui.button("Go to constructor").clicked() {
+                            if ui.button(crate::lang::t("Go to constructor")).clicked() {
                                 action = Some(UmlAction::Goto { file: c.file.clone(), line: init.line });
                             }
                         }
                         None => {
-                            if ui.button("Add constructor…").clicked() {
+                            if ui.button(crate::lang::t("Add constructor…")).clicked() {
                                 action = Some(UmlAction::AddConstructor { class: c.name.clone() });
                             }
                         }
                     }
                     ui.separator();
-                    if ui.button("Go to class code").clicked() {
+                    if ui.button(crate::lang::t("Go to class code")).clicked() {
                         action = Some(UmlAction::Goto { file: c.file.clone(), line: c.line });
                     }
                 }
                 None => {
-                    if ui.button("New class…").clicked() {
+                    if ui.button(crate::lang::t("New class…")).clicked() {
                         action = Some(UmlAction::AddClass);
                     }
-                    if ui.button("Arrange automatically").clicked() {
+                    if ui.button(crate::lang::t("Arrange automatically")).clicked() {
                         *positions = layout::auto_layout(classes, &sizes);
                         self.fit_request = true;
                         action = Some(UmlAction::LayoutChanged);
                     }
-                    if ui.button("Export SVG…").clicked() {
+                    if ui.button(crate::lang::t("Export SVG…")).clicked() {
                         action = Some(UmlAction::ExportSvg);
                     }
                 }

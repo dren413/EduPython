@@ -615,3 +615,42 @@ mod tests {
         assert_eq!(detect(&cfg, None).source, Source::NotFound);
     }
 }
+
+/// Wizard only. Import requested packages in a child away from the work folder.
+pub fn import_checks(exec: &PythonExec, packages: &[String]) -> Vec<(String, bool)> {
+    let code = "import importlib,sys\nfor name in sys.argv[1:]:\n try:\n  importlib.import_module(name)\n  print('OK',name)\n except Exception: pass";
+    let result = exec.command().current_dir(std::env::temp_dir()).env("MPLBACKEND", "Agg")
+        .args(["-B","-c",code]).args(packages).stdin(Stdio::null()).output();
+    let output=result.map(|o|String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    packages.iter().map(|name|(name.clone(),output.lines().any(|l|l==format!("OK {name}")))).collect()
+}
+
+#[cfg(all(test,feature="bundled-python"))]
+#[test]
+fn packaged_python_imports_teaching_libraries() {
+    let path=crate::runtime::embedded_python().unwrap().unwrap();
+    let e=PythonExec::bundled(&path);
+    let pkgs=["pygame", "numpy", "matplotlib.pyplot", "tkinter", "nuitka", "zstandard"].map(String::from);
+    for (name,ok) in import_checks(&e,&pkgs){assert!(ok,"failed to import {name}");}
+}
+
+#[test]
+fn fast_output_stays_bounded_and_can_be_stopped() {
+    let info=detect(&SchoolConfig::default(),None);
+    if info.source==Source::NotFound {return;}
+    let ctx=eframe::egui::Context::default();
+    let mut run=Runner::start(&info.exec,&std::env::temp_dir(),
+        &["-c","import sys\nwhile True: sys.stdout.write('x'*4096)"],&ctx).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(8);
+    let mut saw_output=false;
+    while run.is_running() && std::time::Instant::now()<deadline {
+        let batch=run.poll();
+        assert!(batch.len()<=16);
+        if !saw_output && batch.iter().any(|e|matches!(e,RunEvent::Stdout(_))){
+            saw_output=true;
+            run.kill();
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(saw_output && !run.is_running());
+}

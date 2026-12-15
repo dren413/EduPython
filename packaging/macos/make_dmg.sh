@@ -12,9 +12,14 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/edupython"
 cp "$ROOT/assets/icon.icns" "$APP/Contents/Resources/icon.icns"
 sed "s/VERSION/$VERSION/g" "$HERE/Info.plist" > "$APP/Contents/Info.plist"
-# Ad-hoc signature (required on Apple Silicon). Replace "-" with a
-# "Developer ID Application: …" identity to avoid the Gatekeeper warning.
-codesign --force --deep --sign "${MACOS_SIGN_IDENTITY:--}" "$APP"
+# Local test builds use an ad-hoc signature. Distribution credentials are
+# supplied only by the release operator, never committed to the repository.
+if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
+    codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP"
+else
+    codesign --force --sign - "$APP"
+fi
+codesign --verify --strict "$APP"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$OUT"
 # On CI machines `hdiutil create` often fails with "Resource busy" while the
@@ -38,3 +43,11 @@ if [ "$created" = 0 ]; then
 fi
 rm -rf "$STAGE"
 echo "Created $OUT"
+
+if [[ -n "${MACOS_NOTARY_PROFILE:-}" ]]; then
+    : "${MACOS_SIGN_IDENTITY:?Set the Developer ID identity to notarize a DMG}"
+    codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" "$OUT"
+    xcrun notarytool submit "$OUT" --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$OUT"
+    xcrun stapler validate "$OUT"
+fi

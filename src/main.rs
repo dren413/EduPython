@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod assignment;
+mod recovery;
 mod booklet;
 mod build_exe;
 mod config;
@@ -8,6 +10,7 @@ mod console;
 mod editor;
 mod highlight;
 mod icons;
+mod lang;
 mod open_files;
 mod project;
 mod print;

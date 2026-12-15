@@ -15,7 +15,8 @@ Python builds come from https://github.com/astral-sh/python-build-standalone
 
 import json
 import os
-import re
+import hashlib
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -24,57 +25,35 @@ import tempfile
 import urllib.request
 import zipfile
 
-RELEASES = "https://api.github.com/repos/astral-sh/python-build-standalone/releases?per_page=5"
-EXTRA_PACKAGES = [
-    "pygame-ce",  # imported as `pygame`
-    "numpy",
-    "matplotlib",
-    # File > Build .exe: compiles a program into one .exe (teachers put the
-    # exam game in the pupils' folder). [onefile] adds zstandard, which makes
-    # the .exe about 4 times smaller.
-    "nuitka[onefile]",
-]
+HERE = Path(__file__).resolve().parent
 # Not needed by pupils; removing them makes the download smaller.
 REMOVE = ["test", "idlelib", "lib2to3", "ensurepip", "turtledemo", "pydoc_data"]
 
 
 def request(url):
     req = urllib.request.Request(url, headers={"User-Agent": "edupython-build"})
-    token = os.environ.get("GITHUB_TOKEN")
-    if token and "api.github.com" in url:
-        req.add_header("Authorization", f"Bearer {token}")
     return urllib.request.urlopen(req)
-
-
-def find_asset(triple, minor):
-    with request(RELEASES) as r:
-        releases = json.load(r)
-    pattern = re.compile(
-        rf"cpython-3\.{minor}\.\d+\+\d+-{re.escape(triple)}-install_only(_stripped)?\.tar\.gz$"
-    )
-    for rel in releases:
-        assets = [a for a in rel["assets"] if pattern.search(a["name"])]
-        # prefer the stripped (smaller) variant
-        assets.sort(key=lambda a: "_stripped" not in a["name"])
-        if assets:
-            return assets[0]["name"], assets[0]["browser_download_url"]
-    raise SystemExit(f"No Python 3.{minor} build found for {triple}")
 
 
 def main():
     if len(sys.argv) < 3:
         raise SystemExit(__doc__)
     triple, out_zip = sys.argv[1], os.path.abspath(sys.argv[2])
-    minor = sys.argv[3] if len(sys.argv) > 3 else "12"
-    name, url = find_asset(triple, minor)
+    if len(sys.argv) > 3 and sys.argv[3] != "12":
+        raise SystemExit("The locked runtime uses Python 3.12.")
+    asset = json.loads((HERE / "python-builds.json").read_text())[triple]
+    url = asset["url"]
+    name = url.rsplit("/", 1)[-1]
     print(f"Downloading {name}")
 
     work = tempfile.mkdtemp(prefix="edupython-py-")
     archive = os.path.join(work, name)
     with request(url) as r, open(archive, "wb") as f:
         shutil.copyfileobj(r, f)
+    if hashlib.sha256(Path(archive).read_bytes()).hexdigest() != asset["sha256"]:
+        raise SystemExit("The downloaded interpreter does not match the pinned SHA-256.")
     with tarfile.open(archive) as t:
-        t.extractall(work)
+        t.extractall(work, filter="data")
     root = os.path.join(work, "python")
 
     windows = "windows" in triple
@@ -83,8 +62,8 @@ def main():
     os.environ["PYTHONNOUSERSITE"] = "1"
     for var in ("PYTHONPATH", "PYTHONHOME"):
         os.environ.pop(var, None)
-    print("Installing", ", ".join(EXTRA_PACKAGES))
-    subprocess.check_call([exe, "-m", "pip", "install", "--no-cache-dir", "--upgrade", *EXTRA_PACKAGES])
+    print("Installing locked dependencies")
+    subprocess.check_call([exe, "-m", "pip", "install", "--no-cache-dir", "--require-hashes", "-r", str(HERE / "requirements.txt")])
     subprocess.check_call([exe, "-c", "import pygame, sys; assert pygame.IS_CE; print('pygame-ce', pygame.version.ver, 'on', sys.version)"])
 
     lib = os.path.join(root, "Lib") if windows else None

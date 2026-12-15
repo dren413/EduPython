@@ -42,6 +42,7 @@ pub struct SchoolConfig {
     pub profile: String,
     pub identified_print: bool,
     pub edition: String,
+    pub booklet_sha256: String,
     /// Interpreters to try first, in order.
     pub python_paths: Vec<String>,
     /// Search the computer for Python when none of `python_paths` work.
@@ -78,6 +79,7 @@ impl Default for SchoolConfig {
             profile: "auto".into(),
             identified_print: false,
             edition: String::new(),
+            booklet_sha256: String::new(),
             python_paths: Vec::new(),
             fallback_search: true,
             allow_change: true,
@@ -141,6 +143,14 @@ impl SchoolConfig {
             self.booklet = path.is_file().then_some(path);
             self.booklet_error = self.booklet.is_none().then(|| "The requested booklet is unavailable. Reconnect and retry.".into());
         }
+        if !self.booklet_sha256.is_empty() {
+            use sha2::{Digest,Sha256};
+            let digest = self.booklet.as_ref().and_then(|path|std::fs::read(path).ok())
+                .map(|data|format!("{:x}", Sha256::digest(data)));
+            if digest.as_deref() != Some(self.booklet_sha256.as_str()) {
+                self.booklet_error = Some("The booklet does not match the edition approved by your school. Please tell your teacher.".into());
+            }
+        }
         if self.profile == "exam" && self.booklet.is_none() {
             self.booklet_error = Some("The exam booklet is unavailable. Please tell your teacher.".into());
         }
@@ -200,6 +210,7 @@ impl SchoolConfig {
                     cfg.booklet_error = cfg.booklet.is_none().then(|| "The configured booklet is unavailable. Reconnect and retry.".into());
                 }
                 ("booklet", "title") if !value.is_empty() => cfg.booklet_title = value.to_string(),
+                ("booklet", "sha256") => cfg.booklet_sha256 = value.to_ascii_lowercase(),
                 ("booklet", "edition") => cfg.edition = value.to_string(),
                 ("school", "allow_downloads") => cfg.allow_downloads = parse_bool(value, false),
                 ("school", "allow_build") => cfg.allow_build = parse_bool(value, false),
@@ -212,7 +223,10 @@ impl SchoolConfig {
                 _ => {}
             }
         }
-        if cfg.profile == "exam" {
+        if !matches!(cfg.profile.as_str(), "auto" | "beginner" | "advanced" | "exam") {
+            cfg.setup_error = Some("Unknown school profile. Check the school settings.".into());
+        }
+        if cfg.profile == "exam" || cfg.setup_error.is_some() {
             cfg.allow_change = false;
             cfg.allow_downloads = false;
             cfg.allow_build = false;
@@ -486,4 +500,21 @@ fn unavailable_or_invalid_explicit_settings_are_restricted() {
     cfg.apply_booklet_override(None);
     assert!(cfg.setup_error.is_none() && cfg.booklet_error.is_some());
     assert!(!cfg.allow_change && !cfg.allow_install && !cfg.allow_build && !cfg.remember_recent);
+}
+
+#[test]
+fn managed_pdf_digest_is_checked_before_use() {
+    use sha2::{Sha256,Digest};
+    let d=tempfile::tempdir().unwrap();
+    let pdf=d.path().join("ref.pdf");
+    std::fs::write(&pdf,b"booklet").unwrap();
+    let hash=format!("{:x}",Sha256::digest(b"booklet"));
+    let cfg=SchoolConfig::parse(&format!("[booklet]\nfile=ref.pdf\nsha256={hash}"),&d.path().join(INI_NAME));
+    let mut valid=cfg.clone();
+    valid.apply_booklet_override(None);
+    assert!(valid.booklet_error.is_none());
+    std::fs::write(&pdf,b"other").unwrap();
+    let mut wrong=cfg;
+    wrong.apply_booklet_override(None);
+    assert!(wrong.booklet_error.is_some());
 }

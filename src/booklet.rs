@@ -1008,7 +1008,7 @@ impl Booklet {
                     }
                 }
                 resp.context_menu(|ui| {
-                    if ui.add_enabled(has_sel, egui::Button::new("Copy").shortcut_text(ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::C)))).clicked() {
+                    if ui.add_enabled(has_sel, egui::Button::new(crate::lang::t("Copy")).shortcut_text(ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::C)))).clicked() {
                         copy_now = sel.map(|(a, b)| selected_text(text, a, b));
                         ui.close();
                     }
@@ -1158,7 +1158,7 @@ impl Booklet {
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .id(id)
-                    .hint_text("Search the booklet (Ctrl+F)")
+                    .hint_text(crate::lang::t("Search the booklet (Ctrl+Shift+F)"))
                     .desired_width((ui.available_width() - 150.0).clamp(80.0, 260.0)),
             );
             if std::mem::take(&mut self.focus_search) {
@@ -1186,7 +1186,7 @@ impl Booklet {
                 if ui.add_enabled(n > 0, egui::Button::new("Prev")).on_hover_text("Previous match (Shift+Enter)").clicked() {
                     step = -1;
                 }
-                if ui.add_enabled(n > 0, egui::Button::new("Next")).on_hover_text("Next match (Enter)").clicked() {
+                if ui.add_enabled(n > 0, egui::Button::new(crate::lang::t("Next"))).on_hover_text("Next match (Enter)").clicked() {
                     step = 1;
                 }
                 if ui.add(crate::icons::IconButton::new(crate::icons::Icon::Trash).small()).on_hover_text("Clear search").clicked() {
@@ -1283,7 +1283,7 @@ mod tests {
     fn panel_end_to_end_if_present() {
         let Some(path) = std::env::var_os("EDUPYTHON_TEST_BOOKLET").map(PathBuf::from) else { return };
         let ctx = egui::Context::default();
-        let mut b = Booklet::new(path, "Booklet".into(), 13);
+        let mut b = Booklet::new(path, crate::lang::t("Booklet").into(), 13);
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 800.0));
         let mut frame = |b: &mut Booklet, events: Vec<egui::Event>| {
             let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };

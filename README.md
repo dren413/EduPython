@@ -29,6 +29,24 @@ UML class diagram. There is no web view, no Node.js, and nothing to install for 
 | **2CB** | Code only: editor + console (with `input()` support). Hide the UML panel. |
 | **1CB** | Classes and pygame, with a live, two-way UML diagram. |
 
+## Getting started in 2.1
+
+1. Choose **New Python File** and name it `hello.py`.
+2. Type `print("Moien!")` and press **F5**. The console should show `Moien!`.
+3. Try `name = input("Name? ")` followed by `print("Hello", name)` on the next line.
+
+Use **View → Layout** to choose Automatic, Beginner or Advanced when the school allows it.
+Single files start without UML. **F11** hides both side panels. Change common interface
+labels and Python hints to French on the start screen or under View. Some technical messages remain in English.
+
+- **F5** runs the current file. **F6** runs the main file in a project.
+- **Ctrl+F** or **Ctrl+H** finds and replaces literal, case-sensitive text in the active file.
+  **Ctrl+Shift+F** searches the booklet.
+- **File → Export assignment ZIP** includes selected Python sources, including your current
+  edits. Add images and other game assets separately. Review the file list before submitting.
+- **Help → School setup and diagnostics** checks imports, the booklet and the projects folder.
+- [School deployment and pilot checks](docs/site/school.md) · [Local website preview](docs/site/index.html)
+
 ## Features
 
 - **Editor**: Python highlighting, line numbers, auto-indent after `:`, Tab/Shift+Tab
@@ -56,7 +74,7 @@ UML class diagram. There is no web view, no Node.js, and nothing to install for 
 - **Open with**: right-click a `.py` file > *Open with* > EduPython. (Windows exe: choose the exe once
   with *Choose another app*. Linux: run `install.sh` once.)
 - **New Python file** (Ctrl+N): one file on its own, no project folder (e.g. one file per 2CB exercise). Empty or the Pygame skeleton (window and game loop, as in the booklet). New files go next to the open one; the start screen lists recent files.
-- **New project** (Ctrl+Shift+N): several files, classes and UML (1CB). Demo projects (BMI exercise 3.9, Classes, Pong exercise 5.19) are still offered but will be removed in a later version.
+- **New project** (Ctrl+Shift+N): several files, classes and UML (1CB). Try the cinema ticket exercise, Classes or Pong.
 - **Python**: uses the built-in Python (release builds) or finds an installed one.
   Click the Python version in the toolbar to see the interpreter, all installed libraries with
   their versions, and to install pygame-ce into it.
@@ -74,7 +92,7 @@ UML class diagram. There is no web view, no Node.js, and nothing to install for 
   to the `.exe`. A Windows `.exe` must be built on Windows (on macOS/Linux it builds a program for that system).
 - **Booklet**: the exam reference booklet (PDF) in a side panel, with clickable table of
   contents and links, page jump, zoom
-  (buttons, Ctrl + mouse wheel or trackpad pinch) and **search** (Ctrl+F; finds French words
+  (buttons, Ctrl + mouse wheel or trackpad pinch) and **search** (Ctrl+Shift+F, finds French words
   without typing accents, and code such as `my_list[:]`). Text can be **selected and copied**
   (drag, double-click a word, Ctrl+C or right-click > Copy) and pastes into code with its
   indentation and plain `-`, `*` and `'` characters.
@@ -142,13 +160,27 @@ Other places that are searched, in order: the file given with `--config`, the fi
 `EDUPYTHON_CONFIG`, the folder next to `EduPython.app` (macOS),
 `%ProgramData%\EduPython` (Windows), `/Library/Application Support/EduPython` (macOS),
 and last the user's own ini in the app-data folder.
-To update the booklet for a new school year, replace the PDF. Nothing else changes.
+When replacing a booklet, update its optional edition and SHA-256 digest too.
 
 An explicit configuration or booklet that cannot be read shows a warning. Reconnect and use
 **Retry**. Editing and saving stay available if the settings are missing. See
 [the sample configuration](packaging/edupython.example.ini) for offline, history and build controls.
 These switches control the editor. Python code runs under the current account and can use
 its files and network. Run only trusted files, and use managed OS accounts for exams.
+
+## Saving and recovery
+
+Before running or saving, EduPython checks disk changes. Review a clean reload before
+running again. If both copies changed, choose **Compare** and **Save a copy** before
+discarding any edits. A save is written to a temporary file in the same folder and
+replaces the original after a successful write. The folder must allow file creation.
+When using a synced folder, finish syncing on one computer before editing on another.
+
+Drafts are saved locally about every four seconds while editing. After a crash, choose
+**Review recovered work** and save each draft under a new name. The original stays intact.
+Closing normally clears the session draft. Old interrupted sessions expire after seven
+days by default, checked at startup. School IT can set `recovery_days = 0` to disable this.
+Use an individual operating system account for each pupil.
 
 ## Project format
 
@@ -182,7 +214,13 @@ once (a few seconds) into the user's local app-data folder
 (`%LOCALAPPDATA%\EduPython` / `~/Library/Application Support/EduPython` / `~/.local/share/EduPython`).
 Push a tag like `v2.0.0` to publish a release.
 
-To build one locally:
+To build locally, use Python 3.12 or newer for the preparation script. Runtime URLs and
+SHA-256 digests are recorded in packaging/python-builds.json. Refresh package hashes with
+`uv pip compile packaging/requirements.in --python-version 3.12 --universal --generate-hashes --no-header -o packaging/requirements.txt`.
+Test the embedded interpreter by running the same build command below with `test` in
+place of `build`. Set `EDUPYTHON_TEST_BOOKLET` to the 26-page 2.5.4 reference to exercise
+the PDF integration tests. CI can enable them with the matching `EDUPYTHON_TEST_BOOKLET_SHA256` repository variable.
+
 
 ```bash
 python3 packaging/prepare_python.py aarch64-apple-darwin python-runtime.zip   # downloads Python, installs the packages
@@ -192,25 +230,28 @@ packaging/macos/make_dmg.sh target/release/edupython EduPython.dmg         # mac
 
 Python builds come from [python-build-standalone](https://github.com/astral-sh/python-build-standalone).
 
-**macOS note:** the DMG gets an ad-hoc signature only. On first launch pupils must
-right-click ▸ Open (or allow it in System Settings ▸ Privacy & Security). To avoid that, set
-`MACOS_SIGN_IDENTITY` to a Developer ID certificate and notarize the DMG.
-
 ## Code signing policy
 
-The downloads are not signed yet; signing of the Windows exe with an open-source code-signing
-certificate is being set up. Until then Edge may say the exe "isn't commonly downloaded": choose
-*··· → Keep*, and in the next window *Show more → Run anyway*. On a Mac, open it once, then allow it
-under *System Settings → Privacy & Security → Open Anyway*.
+Local Mac test builds use ad-hoc signing. For distribution, the macOS packaging script
+accepts `MACOS_SIGN_IDENTITY` and `MACOS_NOTARY_PROFILE` from an operator with a Developer ID
+and a configured keychain profile. It verifies the signature and staples the notarization
+ticket when configured. Windows release builds verify the signature when SignPath is
+configured. Verify release checksums and publisher identity before rollout. If an
+unexpected warning appears, ask school IT or a parent for help.
 
-- Committers, reviewers and release approvers: [Dren Gashi](https://github.com/dren413)
+Committer and release reviewer — [Dren Gashi](https://github.com/dren413)
 
 ## Privacy
 
-This program will not transfer any information to other networked systems unless specifically
-requested by the user or the person installing or operating it. The only connection EduPython
-makes on its own is a one-time download of the booklet PDF from edupython.lu (or its mirror gashi.lu) when no booklet is
-installed; no personal data is sent.
+The app keeps preferences, optional recent paths, draft files, the cached booklet and crash
+details under your user profile. Anonymous PDF export omits login and path metadata. Source
+text and file names may still identify you. Identified printouts can show a pupil ID and
+full paths. Check the preview and review diagnostics before sharing.
+
+If enabled, a missing booklet is fetched from edupython.lu or gashi.lu. The server sees
+ordinary network request data. Package installation and program compilation can also
+download components. Pupil programs, shared folders and cloud sync tools have their own
+network behavior. See the [school guide](docs/site/school.md) for managed and offline use.
 
 ## License
 

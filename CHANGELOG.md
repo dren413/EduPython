@@ -2,6 +2,15 @@
 
 Each section is the text of that GitHub release. Add the new section before tagging.
 
+## v2.1.0
+
+- Single-file and project layouts with independent panel preferences. Use F11 to focus on code, F5 for the open file and F6 for the project main file.
+- Find and replace in code with Ctrl+F or Ctrl+H. Search the booklet with Ctrl+Shift+F.
+- Recover local crash drafts to a new file. Export selected Python files as a ZIP and review PDF identification before sharing.
+- French controls and common error hints, a cinema ticket example and more Unicode support in PDFs.
+- School profiles, booklet edition and SHA-256 checks, and a setup report with package imports and a writable folder check.
+- Pinned Python runtime and package hashes. Release checks cover the bundled libraries and optional signing steps.
+
 ## v2.0.12
 
 - Project exports and UML keep closed files and exclude unrelated tabs by default. Review the file list and choose anonymous or identified printing.
@@ -19,7 +28,7 @@ Each section is the text of that GitHub release. Add the new section before tagg
 
 ## v2.0.10
 
-- **File > Build .exe** (mainly for teachers): turns the open program into one `.exe` that runs without Python, e.g. the exam game in the pupils' exam folder, so they can try it before and while programming. It is compiled with Nuitka (built in), so the code cannot be read back out of it. The first build on a PC downloads a C compiler (about 150 MB) once and takes several minutes.
+- **File > Build .exe** (mainly for teachers): turns the open program into one `.exe` that runs without Python, e.g. the exam game in the pupils' exam folder, so they can try it before and while programming. It is compiled with Nuitka (built in), which packages the program for distribution. The first build on a PC downloads a C compiler (about 150 MB) once and takes several minutes.
   - pygame games get no console window; console programs (`print`/`input`) wait for Enter before their window closes.
   - Files the program opens itself (images, sounds, `.txt`) must be next to the `.exe`.
 - **New Python File** (Ctrl+N): one file on its own, without a project folder: empty or the pygame skeleton. The start screen lists recent files.

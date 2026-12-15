@@ -1,6 +1,6 @@
 [package]
 name = "edupython"
-version = "2.0.12"
+version = "2.1.0"
 edition = "2024"
 description = "A native Python editor for school: code, run, and see your classes as UML"
 authors = ["Dren Gashi"]
@@ -11,6 +11,7 @@ build = "build.rs"
 
 [dependencies]
 dirs = "6"
+sha2 = "0.10"
 tempfile = "3"
 
 eframe = "0.37"
@@ -19,18 +20,20 @@ eframe = "0.37"
 hayro = { version = "0.9", default-features = false }
 # Print / export the code as PDF.
 pdf-writer = "0.15"
+epaint_default_fonts = "0.37"
+ttf-parser = "0.25"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rfd = "0.17"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [features]
 # Embed a zipped Python runtime (path in env var EDUPYTHON_PYTHON_ZIP at build time).
-bundled-python = ["dep:zip"]
+bundled-python = []
 
 # macOS: Ctrl+V must paste like Cmd+V (same clipboard crate egui already uses).
 [target.'cfg(target_os = "macos")'.dependencies]

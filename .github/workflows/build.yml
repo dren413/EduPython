@@ -62,17 +62,27 @@ jobs:
           python-version: '3.12'
 
       - name: Prepare built-in Python with its packages
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python packaging/prepare_python.py ${{ matrix.target }} "$PWD/python-runtime.zip"
 
-      - name: Test
-        run: cargo test --release --target ${{ matrix.target }}
+      - name: Test editor and bundled interpreter
+        run: |
+          export EDUPYTHON_PYTHON_ZIP="$PWD/python-runtime.zip"
+          cargo test --locked --release --target ${{ matrix.target }} --features bundled-python
+
+      - name: Verify the reference booklet when enabled
+        if: runner.os == 'Linux' && vars.EDUPYTHON_TEST_BOOKLET_SHA256 != ''
+        env:
+          BOOKLET_HASH: ${{ vars.EDUPYTHON_TEST_BOOKLET_SHA256 }}
+        run: |
+          curl -fsSL --retry 2 -o reference.pdf 'https://edupython.lu/Python%20reference.pdf'
+          echo "$BOOKLET_HASH  reference.pdf" | sha256sum --check
+          export EDUPYTHON_PYTHON_ZIP="$PWD/python-runtime.zip"
+          EDUPYTHON_TEST_BOOKLET="$PWD/reference.pdf" cargo test --locked --release --target ${{ matrix.target }} --features bundled-python booklet::tests
 
       - name: Build
         run: |
           export EDUPYTHON_PYTHON_ZIP="$PWD/python-runtime.zip"
-          cargo build --release --target ${{ matrix.target }} --features bundled-python
+          cargo build --locked --release --target ${{ matrix.target }} --features bundled-python
           mkdir -p dist
 
       - name: Package (Windows)
@@ -112,7 +122,7 @@ jobs:
           path: dist/${{ matrix.artifact }}
 
       # Windows release: code signing by SignPath Foundation (free for open
-      # source), so SmartScreen does not warn about the download. Every
+      # source), to identify the publisher of the portable exe. Every
       # release has to be approved in SignPath. Runs only once the repository
       # variable SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN exist.
       - name: Sign (Windows, SignPath)
@@ -132,6 +142,19 @@ jobs:
         if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/') && vars.SIGNPATH_ORGANIZATION_ID != ''
         run: cp signed/${{ matrix.artifact }} dist/${{ matrix.artifact }}
 
+      - name: Verify signed Windows executable
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/') && vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          $signature = Get-AuthenticodeSignature -FilePath 'dist/${{ matrix.artifact }}'
+          if ($signature.Status -ne 'Valid') { throw 'Signature verification failed' }
+
+      - name: Write checksum of final download
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          cd dist
+          python -c "import hashlib, pathlib; p=pathlib.Path('${{ matrix.artifact }}'); print(hashlib.sha256(p.read_bytes()).hexdigest(), '', p.name)" > "${{ matrix.artifact }}.sha256"
+
       # Without notes GitHub would show the commit message instead.
       - name: Release notes
         if: startsWith(github.ref, 'refs/tags/')
@@ -145,6 +168,7 @@ jobs:
         with:
           files: |
             dist/${{ matrix.artifact }}
+            dist/${{ matrix.artifact }}.sha256
             msix/*.msix
           body_path: release-notes.md
           name: EduPython ${{ github.ref_name }}

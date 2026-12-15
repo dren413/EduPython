@@ -213,7 +213,14 @@ impl Widget for IconButton {
         let extra = (size.x - (pad.x * 2.0 + icon_size + text_w)).max(0.0) / 2.0;
 
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-        let label = self.text.as_ref().map(|t| t.text().to_owned()).unwrap_or_default();
+        let label = self.text.as_ref().map(|t| t.text().to_owned()).unwrap_or_else(|| {
+            crate::lang::t(match self.icon {
+                Icon::Plus => "New File",
+                Icon::Moon | Icon::Sun => "Dark mode",
+                Icon::Trash => "Delete",
+                _ => "EduPython",
+            }).to_owned()
+        });
         resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
 
         if ui.is_rect_visible(rect) {

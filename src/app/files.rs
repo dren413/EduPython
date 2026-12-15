@@ -70,21 +70,29 @@ impl EduPythonApp {
         self.save_indices(&indices, members)
     }
 
-    pub(super) fn conflict_ui(&mut self, ui: &mut Ui, idx: usize, reason: &mut String, compare: &mut Option<String>) -> bool {
+    pub(super) fn conflict_ui(
+        &mut self,
+        ui: &mut Ui,
+        idx: usize,
+        reason: &mut String,
+        compare: &mut Option<String>,
+    ) -> bool {
         let p = self.project.as_mut().unwrap();
         let path = p.path_of(idx);
         let file = &p.files[idx];
         ui.heading(format!("Check {}", file.name));
         ui.label(reason.as_str());
-        ui.label("Your editor contents are still here. Reload discards your edits.");
+        ui.label(crate::lang::t(
+            "Your editor contents are still here. Reload discards your edits.",
+        ));
         if let Some(other) = compare {
             ui.columns(2, |cols| {
-                cols[0].strong("Editor");
+                cols[0].strong(crate::lang::t("Editor"));
                 egui::ScrollArea::both()
                     .id_salt("editor")
                     .max_height(240.0)
                     .show(&mut cols[0], |ui| ui.monospace(&file.text));
-                cols[1].strong("On disk");
+                cols[1].strong(crate::lang::t("On disk"));
                 egui::ScrollArea::both()
                     .id_salt("disk")
                     .max_height(240.0)
@@ -93,10 +101,10 @@ impl EduPythonApp {
         }
         let mut keep = true;
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Compare").clicked() {
+            if ui.button(crate::lang::t("Compare")).clicked() {
                 *compare = Some(read_source(&path).unwrap_or_else(|e| e));
             }
-            if ui.button("Save a copy…").clicked()
+            if ui.button(crate::lang::t("Save a copy…")).clicked()
                 && let Some(dest) = rfd::FileDialog::new()
                     .add_filter("Python", &["py"])
                     .set_file_name("copy.py")
@@ -107,7 +115,7 @@ impl EduPythonApp {
                     Err(e) => format!("Choose a new file name. {e}"),
                 };
             }
-            if ui.button("Reload from disk").clicked() {
+            if ui.button(crate::lang::t("Reload from disk")).clicked() {
                 match p.reload(idx) {
                     Ok(()) => {
                         self.uml_stale = true;
@@ -117,7 +125,7 @@ impl EduPythonApp {
                     Err(e) => *reason = e,
                 }
             }
-            if ui.button("Keep editing").clicked() {
+            if ui.button(crate::lang::t("Keep editing")).clicked() {
                 keep = false;
             }
         });
@@ -139,6 +147,7 @@ impl EduPythonApp {
         files.sort_by_key(|(name, _)| name != &p.main_file);
         let identified = self.school.identified_print;
         self.dialog = Some(Dialog::Print {
+            zip: false,
             export,
             files,
             identified,
@@ -146,7 +155,7 @@ impl EduPythonApp {
         });
     }
 
-    pub(super) fn print_pdf(&mut self, export: bool, selected: &[(String, bool)], author: Option<&str>) {
+    pub(super) fn print_pdf(&mut self, zip: bool, export: bool, selected: &[(String, bool)], author: Option<&str>) {
         let p = self.project.as_ref().unwrap();
         let names: Vec<_> = selected.iter().filter(|(_, yes)| *yes).map(|(n, _)| n).collect();
         let indices: Vec<_> = names.iter().filter_map(|n| p.index_of(n)).collect();
@@ -183,10 +192,32 @@ impl EduPythonApp {
         };
         let mut info = crate::print::PrintInfo::now();
         info.user = author.unwrap_or("").to_string();
-        if export {
+        if zip {
+            let bytes = match crate::assignment::archive(&files) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    self.dialog = Some(Dialog::Message(e));
+                    return;
+                }
+            };
+            if let Some(dest) = rfd::FileDialog::new()
+                .add_filter("ZIP", &["zip"])
+                .set_file_name(format!("{name}.zip"))
+                .save_file()
+            {
+                if !dest.extension().is_some_and(|s| s.eq_ignore_ascii_case("zip")) {
+                    self.error("Choose a .zip file.");
+                    return;
+                }
+                match atomic_write(&dest, &bytes) {
+                    Ok(()) => self.info(format!("Assignment saved ({} files).", files.len())),
+                    Err(e) => self.error(e.to_string()),
+                }
+            }
+        } else if export {
             let pdf = crate::print::make_pdf(&files, &info, &name);
             let Some(path) = rfd::FileDialog::new()
-                .set_title("Export as PDF")
+                .set_title(crate::lang::t("Export as PDF"))
                 .add_filter("PDF", &["pdf"])
                 .set_directory(p.path_of(self.active).parent().unwrap_or(&p.dir))
                 .set_file_name(format!("{name}.pdf"))
@@ -283,5 +314,23 @@ mod tests {
         assert_eq!(p.files[0].text, "local");
         p.reload(0).unwrap();
         assert!(!p.is_dirty());
+    }
+
+    #[test]
+    fn layout_adapts_to_the_exercise_and_screen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut a = app(tmp.path());
+        a.school.profile = "auto".into();
+        a.settings = Settings::default();
+        let first = create_python_file(tmp.path(), "first", Template::Empty).unwrap();
+        a.project = Some(Project::open_single(&first).unwrap());
+        assert_eq!(a.visible_panels(1024.0), (false, true));
+        a.project = Some(Project::create(tmp.path(), "demo", Template::Classes, "").unwrap());
+        assert_eq!(a.visible_panels(1024.0), (true, false));
+        assert_eq!(a.visible_panels(1440.0), (true, true));
+        a.prefer_booklet = true;
+        assert_eq!(a.visible_panels(1024.0), (false, true));
+        a.focus_code = true;
+        assert_eq!(a.visible_panels(1440.0), (false, false));
     }
 }
