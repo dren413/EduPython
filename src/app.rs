@@ -1,5 +1,7 @@
 //! The EduPython application window.
 
+mod files;
+
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
@@ -42,8 +44,8 @@ enum Dialog {
     ConfirmDeleteFile { idx: usize },
     ConfirmCloseFile { idx: usize },
     Python { input: String, error: String },
-    /// Print (export = false) or export as PDF; `all` = every file of the project.
-    Print { export: bool, all: bool },
+    Print { export: bool, files: Vec<(String, bool)>, identified: bool, author: String },
+    Conflict { idx: usize, reason: String, compare: Option<String> },
     /// Build a stand-alone program (.exe) of the open file with Nuitka.
     BuildExe { console: bool },
     About,
@@ -105,7 +107,24 @@ pub struct EduPythonApp {
     logo: Option<egui::TextureHandle>,
     /// edupython.ini installed by the school (or defaults).
     school: SchoolConfig,
+    config_arg: Option<PathBuf>,
+    booklet_arg: Option<PathBuf>,
+    focused: bool,
     booklet: Option<Booklet>,
+}
+
+fn setup_booklet(school: &SchoolConfig, settings: &mut Settings, ctx: &Context)
+    -> (Option<Booklet>, Option<Receiver<Result<PathBuf, String>>>)
+{
+    settings.private_session = !school.remember_recent;
+    if settings.private_session { settings.clear_history(); }
+    if school.setup_error.is_some() || school.booklet_error.is_some() { return (None, None); }
+    let chosen = school.booklet.clone().map(|p| (school.booklet_title.clone(), p))
+        .or_else(|| settings.booklet_file.as_ref().filter(|_| !school.managed).map(PathBuf::from)
+            .filter(|p| p.is_file()).map(|p| (p.file_stem().unwrap_or_default().to_string_lossy().to_string(),p)))
+        .or_else(|| crate::runtime::cached_booklet().map(|p| (crate::runtime::BUNDLED_BOOKLET_TITLE.to_string(),p)));
+    let download = (chosen.is_none() && school.allow_downloads).then(|| crate::runtime::download_booklet(ctx.clone()));
+    (chosen.map(|(title,p)| Booklet::new(p, title, settings.booklet_page)), download)
 }
 
 fn shortcut(m: Modifiers, k: Key) -> KeyboardShortcut {
@@ -114,7 +133,7 @@ fn shortcut(m: Modifiers, k: Key) -> KeyboardShortcut {
 
 impl EduPythonApp {
     pub fn new(cc: &eframe::CreationContext<'_>, open_arg: Option<PathBuf>, config: Option<PathBuf>, booklet_arg: Option<PathBuf>) -> Self {
-        let settings = Settings::load();
+        let mut settings = Settings::load();
         let ctx = &cc.egui_ctx;
         crate::open_files::set_context(ctx);
         ctx.set_theme(if settings.dark { egui::Theme::Dark } else { egui::Theme::Light });
@@ -134,25 +153,16 @@ impl EduPythonApp {
             ctx.load_texture("edupython_logo", image, options)
         });
 
-        let school = SchoolConfig::load(config.as_deref());
-        // Which booklet: `--booklet <pdf>` (shortcut), then the school's (ini or
-        // booklet.pdf next to the program), then a PDF the pupil chose, and
-        // finally the one EduPython downloaded into the app-data folder.
-        let booklet_arg = booklet_arg.map(|p| PathBuf::from(crate::config::expand_vars(&p.to_string_lossy()))).filter(|p| p.is_file());
-        let stem = |p: &PathBuf| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let booklet = booklet_arg
-            .map(|p| (stem(&p), p))
-            .or_else(|| school.booklet.clone().map(|p| (school.booklet_title.clone(), p)))
-            .or_else(|| settings.booklet_file.as_ref().map(PathBuf::from).filter(|p| p.is_file()).map(|p| (stem(&p), p)))
-            .or_else(|| crate::runtime::cached_booklet().map(|p| (crate::runtime::BUNDLED_BOOKLET_TITLE.to_string(), p)))
-            .map(|(t, p)| Booklet::new(p, t, settings.booklet_page));
-        let custom = if school.allow_change { settings.python_command.clone() } else { None };
-        let python_rx = Some(python::detect_async(school.clone(), custom, ctx.clone()));
-        // No booklet at all: fetch it once, so there is always one that works.
-        let booklet_rx = booklet.is_none().then(|| crate::runtime::download_booklet(ctx.clone()));
+        let mut school = SchoolConfig::load(config.as_deref());
+        school.apply_booklet_override(booklet_arg.as_deref());
+        let (booklet, booklet_rx) = setup_booklet(&school, &mut settings, ctx);
+        let python_rx = school.setup_error.is_none().then(|| python::detect_async(school.clone(), settings.python_command.clone(), ctx.clone()));
         let mut app = Self {
             settings,
             logo,
+            config_arg: config,
+            booklet_arg,
+            focused: true,
             school,
             booklet,
             project: None,
@@ -208,7 +218,7 @@ impl EduPythonApp {
 
     fn editor_id(&self, idx: usize) -> Id {
         let p = self.project.as_ref().unwrap();
-        Id::unique(("editor", p.dir.clone(), p.files[idx].name.clone()))
+        Id::unique(("editor", p.path_of(idx)))
     }
 
     fn set_dark(&mut self, ctx: &Context, dark: bool) {
@@ -234,6 +244,8 @@ impl EduPythonApp {
             );
         }
         self.project = Some(project);
+        self.goto = None;
+        self.cursor_line = None;
         self.active = 0;
         self.uml_stale = true;
         self.uml.fit_request = true;
@@ -256,7 +268,7 @@ impl EduPythonApp {
             Err(e) => {
                 self.settings.forget_recent(&dir.to_string_lossy());
                 self.settings.save();
-                self.error(e);
+                self.dialog = Some(Dialog::Message(e));
             }
         }
     }
@@ -393,7 +405,7 @@ impl EduPythonApp {
         } else {
             self.settings.forget_recent(file);
             self.settings.save();
-            self.error(format!("{file} no longer exists."));
+            self.dialog = Some(Dialog::Message("File unavailable. Reconnect the drive and open it again.".into()));
         }
     }
 
@@ -440,17 +452,17 @@ impl EduPythonApp {
     }
 
     fn save(&mut self) -> bool {
-        let Some(p) = self.project.as_mut() else { return true };
-        match p.save() {
-            Ok(()) => {
-                self.status = "Saved".into();
-                true
-            }
-            Err(e) => {
-                self.error(e);
-                false
-            }
-        }
+        let Some(p) = self.project.as_ref() else { return true };
+        let indices: Vec<_> = (0..p.files.len()).collect();
+        self.save_indices(&indices, !p.loose)
+    }
+
+    fn retry_setup(&mut self, ctx: &Context) {
+        self.school = SchoolConfig::load(self.config_arg.as_deref());
+        self.school.apply_booklet_override(self.booklet_arg.as_deref());
+        (self.booklet, self.booklet_rx) = setup_booklet(&self.school, &mut self.settings, ctx);
+        self.booklet_error = None;
+        self.redetect_python(ctx);
     }
 
     // ── running ───────────────────────────────────────────────────────────
@@ -460,10 +472,14 @@ impl EduPythonApp {
         let custom = if self.school.allow_change { self.settings.python_command.clone() } else { None };
         self.python = None;
         self.preparing_python = crate::runtime::embedded_needs_unpack();
-        self.python_rx = Some(python::detect_async(self.school.clone(), custom, ctx.clone()));
+        self.python_rx = self.school.setup_error.is_none().then(|| python::detect_async(self.school.clone(), custom, ctx.clone()));
     }
 
     fn python_ready(&mut self) -> Option<PythonInfo> {
+        if let Some(msg) = self.school.setup_error.clone() {
+            self.error(msg);
+            return None;
+        }
         match &self.python {
             None => {
                 self.info(if self.preparing_python {
@@ -493,7 +509,7 @@ impl EduPythonApp {
         if self.is_running() || self.project.is_none() {
             return;
         }
-        if !self.save() {
+        if !self.save_for_run(self.active) {
             return;
         }
         let Some(info) = self.python_ready() else { return };
@@ -535,7 +551,7 @@ impl EduPythonApp {
     /// Build a stand-alone program of the open file with Nuitka (asks where
     /// to save it). Nuitka's messages appear in the console.
     fn build_exe(&mut self, console: bool, ctx: &Context) {
-        if self.is_running() || self.project.is_none() || !self.save() {
+        if !self.school.allow_build || self.is_running() || self.project.is_none() || !self.save_for_run(self.active) {
             return;
         }
         let Some(info) = self.python_ready() else { return };
@@ -629,7 +645,9 @@ impl EduPythonApp {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
         let Some(r) = self.runner.as_mut() else { return };
-        for ev in r.poll() {
+        let events = r.poll();
+        if events.len() == 16 { ctx.request_repaint(); }
+        for ev in events {
             match ev {
                 RunEvent::Stdout(s) => {
                     self.console.push(Kind::Out, &s);
@@ -639,7 +657,7 @@ impl EduPythonApp {
                     }
                 }
                 RunEvent::Stderr(s) => {
-                    self.stderr_buf.push_str(&s);
+                    crate::console::append_tail(&mut self.stderr_buf, &s);
                     if self.run_kind == RunKind::BuildExe {
                         // Nuitka writes all its messages to stderr; they are not errors.
                         self.console.push(Kind::Out, &s);
@@ -674,11 +692,11 @@ impl EduPythonApp {
         }
         // Mark the last line of *our* code mentioned in the traceback.
         let mut marker = None;
-        for line in self.stderr_buf.lines() {
-            if let Some((path, l)) = parse_traceback_location(line) {
-                if let Some(idx) = self.project_file_for(&path) {
-                    marker = Some((self.project.as_ref().unwrap().files[idx].name.clone(), l));
-                }
+        let links: Vec<_> = self.stderr_buf.lines().filter_map(parse_traceback_location).collect();
+        for (path, l) in links.into_iter().rev() {
+            if let Some(idx) = self.project_file_for(&path) {
+                marker = Some((self.project.as_ref().unwrap().files[idx].name.clone(), l));
+                break;
             }
         }
         if let Some((file, line)) = &marker {
@@ -706,13 +724,15 @@ impl EduPythonApp {
     }
 
     /// Map a path printed by Python to one of the project's files.
-    fn project_file_for(&self, path: &str) -> Option<usize> {
-        let p = self.project.as_ref()?;
+    fn project_file_for(&mut self, path: &str) -> Option<usize> {
+        let p = self.project.as_mut()?;
         let path = Path::new(path);
         let name = path.file_name()?.to_str()?;
         match path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            None => p.index_of(name),
-            Some(_) => p.index_of_path(path),
+            None => p.index_of(name).or_else(|| p.member_index(name).ok()),
+            Some(_) => p.index_of_path(path).or_else(|| {
+                if path.parent() == Some(p.dir.as_path()) { p.member_index(name).ok() } else { None }
+            }),
         }
     }
 
@@ -730,8 +750,12 @@ impl EduPythonApp {
     ) -> Result<(), String> {
         let c = self.find_class(class).ok_or_else(|| format!("Class {class} not found."))?;
         let p = self.project.as_mut().ok_or("No project")?;
-        let idx = p.index_of(&c.file).ok_or("File not found")?;
+        let idx = if let Some(i) = p.index_of(&c.file) { i } else { p.member_index(&c.file)? };
+        if !self.check_files(&[idx], false) { return Err("Review the file changes first.".into()); }
+        let p = self.project.as_mut().unwrap();
         let (text, line) = f(&p.files[idx].text, c.line).ok_or("Could not find the class in the code.")?;
+        let info = self.python.as_ref().filter(|i| i.source != Source::NotFound).ok_or("Python must be ready to check the proposed changes.")?;
+        python::syntax_check(&info.exec, &text)?;
         p.files[idx].text = text;
         self.active = idx;
         self.goto = Some((idx, line));
@@ -747,28 +771,43 @@ impl EduPythonApp {
             return Err(format!("A class called {name} already exists."));
         }
         let p = self.project.as_mut().ok_or("No project")?;
-        let idx = if own_file {
-            let file = python_file_name(&name.to_lowercase())?;
-            match p.index_of(&file) {
-                Some(i) => i,
-                None => p.add_file(&file)?,
-            }
-        } else {
-            self.active.min(p.files.len() - 1)
+        let origin = if p.loose || p.files[self.active].external.is_some() {
+            self.active
+        } else if own_file && add_import {
+            let main = p.main_file.clone();
+            p.member_index(&main)?
+        } else { self.active };
+        let dir = p.path_of(origin).parent().ok_or("No folder")?.to_owned();
+        let file = python_file_name(&name.to_lowercase());
+        let path = if own_file { dir.join(file?) } else { p.path_of(origin) };
+        let idx = match p.index_of_path(&path) {
+            Some(i) => Some(i),
+            None if path.exists() => Some(p.open_file(&path)?),
+            None => None,
         };
-        let (text, line) = codegen::add_class(&p.files[idx].text, name, None);
-        let file_name = p.files[idx].name.clone();
-        p.files[idx].text = text;
-        let line = p.files[idx].text.lines().position(|l| l.starts_with(&format!("class {name}"))).map_or(line, |i| i + 1);
-        if own_file && add_import && file_name != p.main_file {
-            if let Some(mi) = p.index_of(&p.main_file.clone()) {
-                let module = file_name.trim_end_matches(".py");
-                let import = format!("from {module} import {name}");
-                if !p.files[mi].text.contains(&import) {
-                    p.files[mi].text = insert_import(&p.files[mi].text, &import);
-                }
+        let indices = [origin, idx.unwrap_or(origin)];
+        if !self.check_files(&indices, false) { return Err("Review the file changes first.".into()); }
+        let p = self.project.as_mut().unwrap();
+        let src = idx.map(|i| p.files[i].text.as_str()).unwrap_or("");
+        let (text, line) = codegen::add_class(src, name, None);
+        let info = self.python.as_ref().filter(|i| i.source != Source::NotFound).ok_or("Python must be ready to check the proposed changes.")?;
+        python::syntax_check(&info.exec, &text)?;
+        let import = format!("from {} import {name}", name.to_lowercase());
+        let target = &p.files[origin].text;
+        let with_import = if own_file && add_import && idx != Some(origin) && !target.lines().any(|l| l.trim() == import) {
+            let updated = insert_import(target, &import);
+            python::syntax_check(&info.exec, &updated)?;
+            Some(updated)
+        } else { None };
+        let idx = match idx {
+            Some(i) => i,
+            None => {
+                crate::project::create_new(&path, b"").map_err(|e| e.to_string())?;
+                p.open_file(&path)?
             }
-        }
+        };
+        if let Some(updated) = with_import { p.files[origin].text = updated; }
+        p.files[idx].text = text;
         self.active = idx;
         self.goto = Some((idx, line));
         self.uml_stale = true;
@@ -778,7 +817,7 @@ impl EduPythonApp {
     fn handle_uml_action(&mut self, action: UmlAction) {
         match action {
             UmlAction::Goto { file, line } => {
-                if let Some(idx) = self.project.as_ref().and_then(|p| p.index_of(&file)) {
+                if let Some(idx) = self.project.as_mut().and_then(|p| p.index_of(&file).or_else(|| p.member_index(&file).ok())) {
                     self.active = idx;
                     self.goto = Some((idx, line));
                 }
@@ -852,6 +891,11 @@ impl EduPythonApp {
     /// Booklet panel when no booklet was found: download it, drop or choose a
     /// PDF, and (folded) how IT installs it for everybody.
     fn missing_booklet(&mut self, ui: &mut Ui) {
+        if let Some(e) = self.school.setup_error.as_ref().or(self.school.booklet_error.as_ref()) {
+            ui.label(e);
+            if ui.button("Retry school setup").clicked() { self.retry_setup(ui.ctx()); }
+            return;
+        }
         // A PDF dropped anywhere on the window while this panel is open.
         let dropped = ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))));
         if let Some(p) = dropped {
@@ -880,7 +924,7 @@ impl EduPythonApp {
             ui.add_space(14.0);
             ui.label(RichText::new("Online").strong());
             if ui
-                .add_enabled(self.booklet_rx.is_none(), egui::Button::new("Download the booklet"))
+                .add_enabled(self.school.allow_downloads && self.booklet_rx.is_none(), egui::Button::new("Download the booklet"))
                 .on_hover_text("From edupython.lu (or gashi.lu if that does not answer)")
                 .clicked()
             {
@@ -948,47 +992,6 @@ impl EduPythonApp {
         });
     }
 
-    /// Print (open the PDF in the viewer) or export the code as a PDF.
-    /// The project is saved first, so the printout matches the files on disk.
-    fn print_pdf(&mut self, export: bool, all: bool) {
-        if !self.save() {
-            return;
-        }
-        let Some(p) = self.project.as_ref() else { return };
-        let mut order: Vec<usize> = if all { (0..p.files.len()).collect() } else { vec![self.active.min(p.files.len() - 1)] };
-        // The main file first, the others in tab order.
-        order.sort_by_key(|&i| p.files[i].name != p.main_file);
-        let files: Vec<crate::print::PrintFile> =
-            order.iter().map(|&i| crate::print::PrintFile { path: p.path_of(i), text: p.files[i].text.clone() }).collect();
-        let name = if all { p.name() } else { format!("{}_{}", p.name(), p.files[order[0]].name.trim_end_matches(".py")) };
-        let info = crate::print::PrintInfo::now();
-        if export {
-            let pdf = crate::print::make_pdf(&files, &info, &name);
-            let Some(path) = rfd::FileDialog::new()
-                .set_title("Export as PDF")
-                .add_filter("PDF", &["pdf"])
-                .set_directory(&p.dir)
-                .set_file_name(format!("{name}.pdf"))
-                .save_file()
-            else {
-                return;
-            };
-            match std::fs::write(&path, pdf) {
-                Ok(()) => self.info(format!("PDF saved to {}", path.display())),
-                Err(e) => self.error(format!("Could not save the PDF: {e}")),
-            }
-        } else {
-            // The system's own print dialog (printer, copies, …), like in Word.
-            match crate::print::print(&files, &info, &name) {
-                Ok(true) => {
-                    self.status = if cfg!(any(windows, target_os = "macos")) { "Sent to the printer" } else { "PDF opened. Print it with Ctrl+P." }.into()
-                }
-                Ok(false) => {}
-                Err(e) => self.error(e),
-            }
-        }
-    }
-
     fn export_svg(&mut self) {
         let Some(p) = self.project.as_ref() else { return };
         let svg = svg::export(&self.classes, &p.uml_positions);
@@ -1036,7 +1039,7 @@ impl EduPythonApp {
             }
         }
         if self.project.is_some() && pressed(shortcut(cmd, Key::P)) {
-            self.dialog = Some(Dialog::Print { export: false, all: true });
+            self.begin_print(false);
         }
         if self.project.is_some() && pressed(shortcut(cmd, Key::T)) {
             self.new_tab_file();
@@ -1080,12 +1083,12 @@ impl EduPythonApp {
                 if ui.add(egui::Button::new("Open Project…").shortcut_text(ctx.format_shortcut(&shortcut(Modifiers::COMMAND, Key::O)))).clicked() {
                     self.request(Pending::OpenProject(None));
                 }
-                let recent_files = existing(&self.settings.recent_files);
-                let recent_projects = existing(&self.settings.recent_projects);
+                let recent_files = self.settings.recent_files.clone();
+                let recent_projects = self.settings.recent_projects.clone();
                 ui.add_enabled_ui(!recent_files.is_empty() || !recent_projects.is_empty(), |ui| {
                     ui.menu_button("Open Recent", |ui| {
                         for r in &recent_files {
-                            if ui.button(r).clicked() {
+                            if ui.button(recent_label(r, self.school.show_paths)).clicked() {
                                 self.open_recent_file(r);
                             }
                         }
@@ -1093,12 +1096,17 @@ impl EduPythonApp {
                             ui.separator();
                         }
                         for r in recent_projects {
-                            if ui.button(&r).clicked() {
+                            if ui.button(recent_label(&r, self.school.show_paths)).clicked() {
                                 self.request(Pending::OpenProject(Some(PathBuf::from(&r))));
                             }
                         }
                     });
                 });
+                if (!self.settings.recent_files.is_empty() || !self.settings.recent_projects.is_empty()) && ui.button("Clear history").clicked() {
+                    self.settings.clear_history();
+                    self.settings.save();
+                    self.console.clear();
+                }
                 if ui.add_enabled(has_project, egui::Button::new("Save").shortcut_text(ctx.format_shortcut(&shortcut(Modifiers::COMMAND, Key::S)))).clicked() {
                     self.save();
                 }
@@ -1110,12 +1118,12 @@ impl EduPythonApp {
                     self.new_tab_file();
                 }
                 if ui.add_enabled(has_project, egui::Button::new("Print…").shortcut_text(ctx.format_shortcut(&shortcut(Modifiers::COMMAND, Key::P)))).clicked() {
-                    self.dialog = Some(Dialog::Print { export: false, all: true });
+                    self.begin_print(false);
                 }
                 if ui.add_enabled(has_project, egui::Button::new("Export as PDF…")).clicked() {
-                    self.dialog = Some(Dialog::Print { export: true, all: true });
+                    self.begin_print(true);
                 }
-                if ui.add_enabled(has_project && !self.is_running(), egui::Button::new(crate::build_exe::menu_label())).clicked() {
+                if self.school.allow_build && ui.add_enabled(has_project && !self.is_running(), egui::Button::new(crate::build_exe::menu_label())).clicked() {
                     let p = self.project.as_ref().unwrap();
                     let text = p.files.get(self.active).map(|f| f.text.as_str()).unwrap_or("");
                     self.dialog = Some(Dialog::BuildExe { console: crate::build_exe::needs_console(text) });
@@ -1254,6 +1262,7 @@ impl EduPythonApp {
                 }
                 ui.separator();
                 match &self.python {
+                    None if self.school.setup_error.is_some() => { ui.label("Setup required"); }
                     None => {
                         ui.spinner();
                         let text = if self.preparing_python {
@@ -1355,6 +1364,7 @@ impl EduPythonApp {
                     self.dialog = Some(Dialog::ConfirmCloseFile { idx: i });
                 } else if resp.clicked() {
                     self.active = i;
+                    self.uml_stale = true;
                 }
                 resp.context_menu(|ui| {
                     if ui.button("Rename…").clicked() {
@@ -1499,8 +1509,8 @@ impl EduPythonApp {
                 self.request(Pending::OpenProject(None));
             }
 
-            let files = existing(&self.settings.recent_files);
-            let projects = existing(&self.settings.recent_projects);
+            let files = self.settings.recent_files.clone();
+            let projects = self.settings.recent_projects.clone();
             if files.is_empty() && projects.is_empty() {
                 return;
             }
@@ -1515,7 +1525,7 @@ impl EduPythonApp {
                         col.vertical_centered(|ui| {
                             ui.label(RichText::new(*title).strong());
                             for r in list.iter() {
-                                if ui.link(name_of(r)).on_hover_text(r).clicked() {
+                                if ui.link(name_of(r)).on_hover_text(recent_label(r, self.school.show_paths)).clicked() {
                                     if *title == "Recent files" {
                                         self.open_recent_file(r);
                                     } else {
@@ -1720,7 +1730,7 @@ impl EduPythonApp {
                         if ui.button(RichText::new(first).strong()).clicked() || enter {
                             match self.project.as_mut().unwrap().save_file(*idx) {
                                 Ok(()) => self.close_tab(*idx),
-                                Err(e) => self.error(e),
+                                Err(e) => self.dialog = Some(Dialog::Conflict { idx: *idx, reason: e, compare: None }),
                             }
                             keep = false;
                         } else if dirty && ui.button("Close without saving").clicked() {
@@ -1731,18 +1741,31 @@ impl EduPythonApp {
                         }
                     });
                 }
-                Dialog::Print { export, all } => {
+                Dialog::Conflict { idx, reason, compare } => {
+                    keep = self.conflict_ui(ui, *idx, reason, compare);
+                }
+                Dialog::Print { export, files, identified, author } => {
                     ui.heading(if *export { "Export as PDF" } else { "Print" });
-                    ui.add_space(6.0);
-                    let current = self.project.as_ref().and_then(|p| p.files.get(self.active)).map(|f| f.name.clone()).unwrap_or_default();
-                    ui.radio_value(all, true, "All files of the project");
-                    ui.radio_value(all, false, format!("Only {current}"));
-                    ui.add_space(4.0);
-                    ui.label(RichText::new("Every page shows the full path of the file and your login name.").weak());
+                    let p = self.project.as_ref().unwrap();
+                    ui.label("Select files. Includes your current edits.");
+                    if ui.button("Only current file").clicked() {
+                        for (name, selected) in files.iter_mut() { *selected = *name == p.files[self.active].name; }
+                    }
+                    egui::ScrollArea::vertical().max_height(155.0).show(ui, |ui| {
+                        for (name, selected) in files.iter_mut() {
+                            let external = !p.loose && p.index_of(name).is_some_and(|i| p.files[i].external.is_some());
+                            let label = if external { format!("{name} (outside project)") } else { name.clone() };
+                            ui.checkbox(selected, label);
+                        }
+                    });
+                    ui.checkbox(identified, "Identified hand-in");
+                    if *identified {
+                        ui.horizontal(|ui| { ui.label("Pupil ID"); ui.text_edit_singleline(author); });
+                        ui.label(if self.school.show_paths { "Includes full paths and pupil ID." } else { "Includes file names and pupil ID." });
+                    } else { ui.label("Share with file names only. No login or paths."); }
                     let (ok, cancel) = ok_cancel(ui, if *export { "Export…" } else { "Print…" }, enter);
-                    if ok {
-                        let (export, all) = (*export, *all);
-                        self.print_pdf(export, all);
+                    if ok && files.iter().any(|(_,selected)| *selected) {
+                        self.print_pdf(*export, files, identified.then_some(author.as_str()));
                         keep = false;
                     }
                     keep &= !cancel;
@@ -1752,7 +1775,7 @@ impl EduPythonApp {
                     ui.add_space(6.0);
                     let current = self.project.as_ref().and_then(|p| p.files.get(self.active)).map(|f| f.name.clone()).unwrap_or_default();
                     ui.label(format!("Turns {current} (and the files it imports) into one program that runs without Python or EduPython."));
-                    ui.label(RichText::new("Pupils cannot read the code back out of it.").weak());
+                    ui.label(RichText::new("Keep confidential solutions out of distributed demos.").weak());
                     ui.add_space(4.0);
                     ui.checkbox(console, "Show a console window (for print() and input())");
                     ui.add_space(4.0);
@@ -1886,7 +1909,7 @@ impl EduPythonApp {
                         ui.label(format!("Version {VERSION} (native)"));
                         ui.add_space(6.0);
                         ui.label("Dren Gashi");
-                        ui.hyperlink_to("www.edupython.lu", "https://www.edupython.lu");
+                        ui.hyperlink_to("edupython.lu", "https://edupython.lu");
                         ui.hyperlink_to("github.com/dren413/EduPython", "https://github.com/dren413/EduPython");
                         ui.add_space(6.0);
                         ui.label(RichText::new("A Python editor for classes 2CB (code) and 1CB (classes, UML, pygame).").weak());
@@ -1962,7 +1985,9 @@ impl EduPythonApp {
                     let r = ui.add(egui::TextEdit::singleline(name).hint_text("e.g. Player").desired_width(f32::INFINITY));
                     r.request_focus();
                     ui.checkbox(own_file, format!("In its own file ({}.py)", if name.is_empty() { "name".into() } else { name.to_lowercase() }));
-                    ui.add_enabled(*own_file, egui::Checkbox::new(add_import, "Add the import to the main file"));
+                    let p = self.project.as_ref().unwrap();
+                    let origin = if p.loose || p.files[self.active].external.is_some() { &p.files[self.active].name } else { &p.main_file };
+                    ui.add_enabled(*own_file, egui::Checkbox::new(add_import, format!("Add import to {origin} (reopen if closed)")));
                     show_error(ui, error);
                     let (ok, cancel) = ok_cancel(ui, "Add class", enter);
                     if ok {
@@ -2074,7 +2099,7 @@ impl EduPythonApp {
         if let Dialog::Unsaved(pending) = dialog {
             if self.dialog_result.take().is_some() {
                 self.perform(pending);
-            } else if keep {
+            } else if keep && self.dialog.is_none() {
                 self.dialog = Some(Dialog::Unsaved(pending));
             }
             return;
@@ -2085,10 +2110,9 @@ impl EduPythonApp {
     }
 }
 
-/// Recent entries that still exist (a missing USB stick or deleted
-/// exercise is hidden, but kept in case it comes back).
-fn existing(list: &[String]) -> Vec<String> {
-    list.iter().filter(|r| Path::new(r.as_str()).exists()).cloned().collect()
+/// No filesystem calls here. A disconnected school share must not block repaint.
+fn recent_label(path: &str, show_paths: bool) -> &str {
+    if show_paths { path } else { Path::new(path).file_name().and_then(|s| s.to_str()).unwrap_or("File") }
 }
 
 fn show_error(ui: &mut Ui, error: &str) {
@@ -2206,10 +2230,21 @@ impl eframe::App for EduPythonApp {
                 Err(e) => self.booklet_error = Some(e),
             }
         }
+        let focused = ctx.input(|i| i.focused);
+        if focused && !self.focused && self.dialog.is_none() && let Some(p) = &self.project {
+            self.check_files(&(0..p.files.len()).collect::<Vec<_>>(), !p.loose);
+        }
+        self.focused = focused;
         self.poll_runner(&ctx);
         if self.uml_stale {
             if let Some(p) = &self.project {
-                self.classes = parse_project(p.files.iter().map(|f| (f.name.as_str(), f.text.as_str())));
+                self.classes = if p.loose {
+                    let dir = p.path_of(self.active);
+                    parse_project(p.files.iter().enumerate().filter(|(i,_)| p.path_of(*i).parent() == dir.parent())
+                        .map(|(_,f)| (f.name.as_str(), f.text.as_str())))
+                } else {
+                    parse_project(p.members().map(|f| (f.name.as_str(), f.text.as_str())))
+                };
             } else {
                 self.classes.clear();
             }
@@ -2258,6 +2293,14 @@ impl eframe::App for EduPythonApp {
             ui.add_space(3.0);
         });
 
+        if self.school.setup_error.is_some() || self.school.booklet_error.is_some() {
+            egui::Panel::top("setup_problem").show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(ui.visuals().warn_fg_color, self.school.setup_error.as_ref().or(self.school.booklet_error.as_ref()).unwrap());
+                    if ui.button("Retry").clicked() { self.retry_setup(&ctx); }
+                });
+            });
+        }
         if self.settings.show_booklet {
             if let Some(b) = self.booklet.as_mut() {
                 egui::Panel::right("booklet").resizable(true).default_size(520.0).min_size(240.0).show(ui, |ui| keep_panel_size(ui, |ui| b.show(ui)));
@@ -2273,6 +2316,7 @@ impl eframe::App for EduPythonApp {
             egui::Panel::bottom("console").resizable(true).default_size(200.0).min_size(80.0).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong("Console");
+                    if self.console.truncated { ui.label("Output shortened"); }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.small_button("Clear").clicked() {
                             self.console.clear();
@@ -2288,7 +2332,7 @@ impl eframe::App for EduPythonApp {
                         self.console.end_line();
                         self.console.push(Kind::Input, &format!("{line}\n"));
                         if let Some(r) = self.runner.as_mut() {
-                            r.send_line(&line);
+                            if !r.send_line(&line) { self.error("Input busy. Please try again."); }
                         }
                     }
                     ConsoleAction::Goto(path, line) => match self.project_file_for(&path) {

@@ -32,6 +32,16 @@ pub const BOOKLET_URLS: [&str; 2] = [BOOKLET_URL, "https://www.gashi.lu/edupytho
 pub struct SchoolConfig {
     /// The ini file that was loaded (`None` = no ini, built-in defaults).
     pub source: Option<PathBuf>,
+    pub managed: bool,
+    pub setup_error: Option<String>,
+    pub booklet_error: Option<String>,
+    pub allow_downloads: bool,
+    pub allow_build: bool,
+    pub remember_recent: bool,
+    pub recovery_days: u32,
+    pub profile: String,
+    pub identified_print: bool,
+    pub edition: String,
     /// Interpreters to try first, in order.
     pub python_paths: Vec<String>,
     /// Search the computer for Python when none of `python_paths` work.
@@ -58,6 +68,16 @@ impl Default for SchoolConfig {
     fn default() -> Self {
         Self {
             source: None,
+            managed: false,
+            setup_error: None,
+            booklet_error: None,
+            allow_downloads: true,
+            allow_build: true,
+            remember_recent: true,
+            recovery_days: 7,
+            profile: "auto".into(),
+            identified_print: false,
+            edition: String::new(),
             python_paths: Vec::new(),
             fallback_search: true,
             allow_change: true,
@@ -76,26 +96,54 @@ impl SchoolConfig {
     /// Find and load the configuration for this computer. `explicit` is the
     /// ini given with `--config` on the command line (tried first).
     pub fn load(explicit: Option<&Path>) -> Self {
-        ensure_user_ini();
+        let requested = explicit.map(Path::to_path_buf).or_else(|| std::env::var_os("EDUPYTHON_CONFIG").map(PathBuf::from));
         let dirs = search_dirs();
-        let explicit = explicit.map(|p| PathBuf::from(expand_vars(&p.to_string_lossy()))).map(|p| if p.is_dir() { p.join(INI_NAME) } else { p });
-        let env_ini = std::env::var_os("EDUPYTHON_CONFIG").map(PathBuf::from);
-        let ini = explicit
-            .into_iter()
-            .chain(env_ini)
-            .find(|p| p.is_file())
-            .or_else(|| dirs.iter().map(|d| d.join(INI_NAME)).find(|p| p.is_file()));
-        let mut cfg = match &ini {
-            Some(path) => match std::fs::read_to_string(path) {
-                Ok(text) => Self::parse(&text, path),
-                Err(_) => Self::default(),
-            },
-            None => Self::default(),
+        let requested = requested.map(|p| PathBuf::from(expand_vars(&p.to_string_lossy())))
+            .map(|p| if p.is_dir() { p.join(INI_NAME) } else { p });
+        let mandatory = requested.is_some();
+        let ini = requested.or_else(|| dirs.iter().map(|d| d.join(INI_NAME)).find(|p| p.try_exists().unwrap_or(true)));
+        let mut cfg = if let Some(path) = ini {
+            let managed = mandatory || Some(path.clone()) != user_dir().map(|d| d.join(INI_NAME));
+            Self::read_settings(&path, managed)
+        } else {
+            ensure_user_ini();
+            Self { source: user_dir().map(|d| d.join(INI_NAME)), ..Self::default() }
         };
-        if cfg.booklet.is_none() {
-            cfg.booklet = dirs.iter().map(|d| d.join(DEFAULT_BOOKLET)).find(|p| p.is_file());
+        if cfg.booklet.is_none() && cfg.booklet_error.is_none() && cfg.setup_error.is_none() {
+            cfg.booklet = dirs.iter().filter(|d| !cfg.managed || Some(*d) != user_dir().as_ref())
+                .map(|d| d.join(DEFAULT_BOOKLET)).find(|p| p.is_file());
         }
         cfg
+    }
+
+    fn read_settings(path: &Path, managed: bool) -> Self {
+        match std::fs::read_to_string(path) {
+            Ok(text) if !managed || text.trim_start_matches('\u{feff}').lines().any(|l|
+                matches!(l.trim().to_ascii_lowercase().as_str(), "[python]" | "[school]" | "[display]" | "[booklet]" | "[projects]")) => {
+                let mut cfg = Self::parse(text.trim_start_matches('\u{feff}'), path);
+                cfg.managed = managed;
+                cfg
+            }
+            _ => Self {
+                source: Some(path.to_owned()), managed, allow_change: false, allow_install: false,
+                allow_build: false, allow_downloads: false, show_paths: false,
+                remember_recent: false, recovery_days: 0,
+                setup_error: Some("Settings unavailable. You can still edit and save. Check the school connection and retry, or ask your teacher.".into()),
+                ..Self::default()
+            },
+        }
+    }
+
+    pub fn apply_booklet_override(&mut self, path: Option<&Path>) {
+        if let Some(path) = path {
+            let path = PathBuf::from(expand_vars(&path.to_string_lossy()));
+            self.booklet_title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            self.booklet = path.is_file().then_some(path);
+            self.booklet_error = self.booklet.is_none().then(|| "The requested booklet is unavailable. Reconnect and retry.".into());
+        }
+        if self.profile == "exam" && self.booklet.is_none() {
+            self.booklet_error = Some("The exam booklet is unavailable. Please tell your teacher.".into());
+        }
     }
 
     /// Parse ini text. `path` is the ini file (relative paths are resolved
@@ -149,12 +197,31 @@ impl SchoolConfig {
                 ("booklet", "file") if !value.is_empty() => {
                     let p = resolve_path(value, &base);
                     cfg.booklet = p.is_file().then_some(p);
+                    cfg.booklet_error = cfg.booklet.is_none().then(|| "The configured booklet is unavailable. Reconnect and retry.".into());
                 }
                 ("booklet", "title") if !value.is_empty() => cfg.booklet_title = value.to_string(),
+                ("booklet", "edition") => cfg.edition = value.to_string(),
+                ("school", "allow_downloads") => cfg.allow_downloads = parse_bool(value, false),
+                ("school", "allow_build") => cfg.allow_build = parse_bool(value, false),
+                ("school", "remember_recent") => cfg.remember_recent = parse_bool(value, false),
+                ("school", "identified_print") => cfg.identified_print = parse_bool(value, false),
+                ("school", "recovery_days") => cfg.recovery_days = value.parse::<u32>().unwrap_or(0).min(30),
+                ("school", "profile") => cfg.profile = value.to_ascii_lowercase(),
                 ("display", "show_paths") => cfg.show_paths = parse_bool(value, cfg.show_paths),
                 ("projects", "folder") if !value.is_empty() => cfg.projects_folder = Some(resolve_path(value, &base)),
                 _ => {}
             }
+        }
+        if cfg.profile == "exam" {
+            cfg.allow_change = false;
+            cfg.allow_downloads = false;
+            cfg.allow_build = false;
+            cfg.remember_recent = false;
+            cfg.recovery_days = 0;
+        }
+        if !cfg.allow_downloads {
+            cfg.allow_install = false;
+            cfg.allow_build = false;
         }
         cfg
     }
@@ -285,7 +352,7 @@ allow_install = yes
 packages = pygame
 
 [booklet]
-; Leave empty to use the booklet built into EduPython.
+; Leave empty to download and cache the reference on first use.
 ; file = C:\Users\me\Documents\Python reference.pdf
 ; title = Python Reference Guide
 
@@ -402,4 +469,21 @@ folder = "%EDUPYTHON_TEST_HOME%\Documents"
         assert_eq!(expand_vars("100%"), "100%");
         assert_eq!(expand_vars("%NOT_SET_EDUPYTHON%"), "%NOT_SET_EDUPYTHON%");
     }
+}
+
+#[test]
+fn unavailable_or_invalid_explicit_settings_are_restricted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("school.ini");
+    for content in [None, Some("bad ini"), Some("[invalid]")] {
+        if let Some(s) = content { std::fs::write(&path, s).unwrap(); }
+        let cfg = SchoolConfig::load(Some(&path));
+        assert!(cfg.managed && cfg.setup_error.is_some());
+        assert!(!cfg.allow_change && !cfg.allow_install && !cfg.allow_build && !cfg.allow_downloads);
+    }
+    std::fs::write(&path, "[school]\nprofile=exam\n[python]\nallow_change=yes\nallow_install=yes\n").unwrap();
+    let mut cfg = SchoolConfig::load(Some(&path));
+    cfg.apply_booklet_override(None);
+    assert!(cfg.setup_error.is_none() && cfg.booklet_error.is_some());
+    assert!(!cfg.allow_change && !cfg.allow_install && !cfg.allow_build && !cfg.remember_recent);
 }

@@ -118,7 +118,9 @@ pub fn apply_key(text: &mut String, start: usize, end: usize, key: EditKey) -> O
             let all_commented = non_empty.iter().all(|&ls| chars.get(ls + indent_of(&chars, ls)) == Some(&'#'));
             let min_indent = non_empty.iter().map(|&ls| indent_of(&chars, ls)).min().unwrap_or(0);
             let mut delta = 0isize;
+            let mut last_start = *lines.last().unwrap() as isize;
             for &ls in non_empty.iter().rev() {
+                let previous = delta;
                 if all_commented {
                     let p = ls + indent_of(&chars, ls);
                     let n = if chars.get(p + 1) == Some(&' ') { 2 } else { 1 };
@@ -128,9 +130,12 @@ pub fn apply_key(text: &mut String, start: usize, end: usize, key: EditKey) -> O
                     chars.splice(ls + min_indent..ls + min_indent, ['#', ' ']);
                     delta += 2;
                 }
+                if ls != *lines.last().unwrap() {
+                    last_start += delta - previous;
+                }
             }
             let first = lines[0];
-            let last_end = line_end(&chars, (*lines.last().unwrap() as isize + delta.min(0)).max(0) as usize);
+            let last_end = line_end(&chars, last_start as usize);
             if start == end {
                 let p = (start as isize + delta).max(first as isize) as usize;
                 Some((p, p))
@@ -395,4 +400,12 @@ mod tests {
         let (s, _) = run(&s, (0, 15), EditKey::ToggleComment);
         assert_eq!(s, "    a\n    b");
     }
+}
+
+#[test]
+fn toggle_three_short_lines_twice() {
+    let mut text = "a\nb\né".to_owned();
+    let (a,b)=apply_key(&mut text,0,5,EditKey::ToggleComment).unwrap();
+    assert_eq!(apply_key(&mut text,a,b,EditKey::ToggleComment),Some((0,5)));
+    assert_eq!(text, "a\nb\né");
 }

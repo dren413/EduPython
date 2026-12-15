@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.edupython.lu">www.edupython.lu</a>
+  <a href="https://edupython.lu">edupython.lu</a>
   ·
   <a href="https://github.com/dren413/EduPython/releases">Downloads</a>
   ·
@@ -61,13 +61,13 @@ UML class diagram. There is no web view, no Node.js, and nothing to install for 
   Click the Python version in the toolbar to see the interpreter, all installed libraries with
   their versions, and to install pygame-ce into it.
 - **Print** (Ctrl+P) and **Export as PDF**: the whole project or one file, with colors and line
-  numbers. Every page shows the **full path of the file**, the login name and the date, so a
-  teacher knows whose printout it is. Windows and macOS use the system's own print dialog;
+  numbers. Review the file checklist before exporting. Anonymous sharing uses file names and dates.
+  Identified hand-in adds a pupil ID and, when allowed by school settings, full paths. Windows and macOS use the system's own print dialog;
   on Linux the PDF opens in the PDF viewer.
 - **Build .exe** (File menu, mainly for teachers): turns the open file and the files it imports into
   one program that runs without Python, e.g. the exam game in the pupils' exam folder, so they can
   try it before and while programming. It is compiled with [Nuitka](https://nuitka.net) (built in),
-  so the code cannot be read back out of it. It takes a few minutes; the first build on a Windows PC
+  which packages the program for distribution. Keep confidential exam solutions out of demos. It takes a few minutes; the first build on a Windows PC
   also downloads a C compiler (MinGW64, about 150 MB) once. pygame/tkinter programs get no console
   window unless they use `input()`. Console programs (2CB/2CI, `print`/`input`) work too: their window
   waits for Enter at the end, so the last output and error messages stay readable. Files the program opens itself (images, sounds, `.txt`) go next
@@ -143,6 +143,12 @@ Other places that are searched, in order: the file given with `--config`, the fi
 `%ProgramData%\EduPython` (Windows), `/Library/Application Support/EduPython` (macOS),
 and last the user's own ini in the app-data folder.
 To update the booklet for a new school year, replace the PDF. Nothing else changes.
+
+An explicit configuration or booklet that cannot be read shows a warning. Reconnect and use
+**Retry**. Editing and saving stay available if the settings are missing. See
+[the sample configuration](packaging/edupython.example.ini) for offline, history and build controls.
+These switches control the editor. Python code runs under the current account and can use
+its files and network. Run only trusted files, and use managed OS accounts for exams.
 
 ## Project format
 

@@ -17,6 +17,8 @@ pub struct Settings {
     pub uml_grid: bool,
     /// Last page viewed in the booklet (0-based).
     pub booklet_page: usize,
+    #[serde(skip)]
+    pub private_session: bool,
     pub recent_projects: Vec<String>,
     /// Python files opened or created on their own (without a project), newest first.
     pub recent_files: Vec<String>,
@@ -60,6 +62,7 @@ impl Default for Settings {
             show_booklet: true,
             uml_grid: true,
             booklet_page: 0,
+            private_session: false,
             recent_projects: Vec::new(),
             recent_files: Vec::new(),
             booklet_file: None,
@@ -94,8 +97,12 @@ impl Settings {
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(s) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(p, s);
+        let mut stored = self.clone();
+        if self.private_session {
+            stored.clear_history();
+        }
+        if let Ok(s) = serde_json::to_string_pretty(&stored) {
+            let _ = crate::project::atomic_write(&p, s.as_bytes());
         }
     }
 
@@ -111,11 +118,20 @@ impl Settings {
         remember_folder(&mut self.files_folder, chosen, offered, ini);
     }
 
+    pub fn clear_history(&mut self) {
+        self.recent_projects.clear();
+        self.recent_files.clear();
+        self.projects_folder = None;
+        self.files_folder = None;
+    }
+
     pub fn add_recent(&mut self, dir: &str) {
+        if self.private_session { return; }
         push_recent(&mut self.recent_projects, dir);
     }
 
     pub fn add_recent_file(&mut self, file: &str) {
+        if self.private_session { return; }
         push_recent(&mut self.recent_files, file);
     }
 

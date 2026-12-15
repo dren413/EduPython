@@ -65,8 +65,8 @@ fn unpack_embedded() -> Result<PathBuf, String> {
         return Ok(exe);
     }
 
-    // Remove older unpacked runtimes, and half-finished attempts that are no
-    // longer in progress (a second EduPython may be unpacking right now).
+    // A previous release may still be open. Never delete its runtime when
+    // trying a new version or running the test suite.
     if let Ok(entries) = std::fs::read_dir(&base) {
         let stale = |e: &std::fs::DirEntry| {
             let age = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok());
@@ -74,7 +74,7 @@ fn unpack_embedded() -> Result<PathBuf, String> {
         };
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with("python-") || (name.starts_with("unpacking-") && stale(&e)) {
+            if (e.path() == dir && !marker.exists() || name.starts_with("unpacking-")) && stale(&e) {
                 let _ = std::fs::remove_dir_all(e.path());
             }
         }
@@ -86,6 +86,11 @@ fn unpack_embedded() -> Result<PathBuf, String> {
         std::fs::create_dir_all(&tmp).map_err(|e| format!("could not create {}: {e}", tmp.display()))?;
         let mut archive = zip::ZipArchive::new(Cursor::new(ZIP)).map_err(|e| format!("damaged archive: {e}"))?;
         archive.extract(&tmp).map_err(|e| format!("could not unpack into {}: {e}", base.display()))?;
+        if !tmp.join(exe.strip_prefix(&dir).unwrap()).is_file() {
+            return Err("The bundled interpreter is missing.".into());
+        }
+        // Publish the marker and executable together, even across concurrent starts.
+        std::fs::write(tmp.join(".complete"), b"ok").map_err(|e| e.to_string())?;
         // Antivirus software (e.g. Windows Defender) scans the new files and
         // locks them for a moment, so the rename can fail at first: retry.
         let mut last_err = None;
@@ -109,7 +114,7 @@ fn unpack_embedded() -> Result<PathBuf, String> {
         if !exe.exists() {
             return Err(format!("{} is missing after unpacking (removed by antivirus?)", exe.display()));
         }
-        std::fs::write(&marker, b"ok").map_err(|e| format!("could not write {}: {e}", marker.display()))
+        Ok(())
     })();
     let _ = std::fs::remove_dir_all(&tmp);
     result.map(|()| exe)

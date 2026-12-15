@@ -1188,14 +1188,25 @@ fn record_target(
     }
 }
 
-/// Parse all files of a project. Duplicate class names keep the first one.
+/// Parse all files of a project. Qualify duplicate names so UML edits target the correct file.
 pub fn parse_project<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<ClassInfo> {
     let mut classes = Vec::new();
     for (name, src) in files {
         parse_file(name, src, &mut classes);
     }
+    let mut counts = HashMap::new();
+    for c in &classes {
+        *counts.entry(c.name.clone()).or_insert(0) += 1;
+    }
     let mut seen = std::collections::HashSet::new();
-    classes.retain(|c| seen.insert(c.name.clone()));
+    for c in &mut classes {
+        if counts[&c.name] > 1 {
+            c.name = format!("{}.{}", c.file.trim_end_matches(".py"), c.name);
+            if !seen.insert(c.name.clone()) {
+                c.name = format!("{} (line {})", c.name, c.line);
+            }
+        }
+    }
     classes
 }
 
@@ -1377,4 +1388,10 @@ class Item:
         assert_eq!(format_type("int | None"), "int | None");
         assert_eq!(format_type("'Ball'"), "Ball");
     }
+}
+
+#[test]
+fn same_class_in_two_modules() {
+    let v=parse_project([("a.py","class Ball:\n    pass"),("b.py","class Ball:\n    pass")]);
+    assert_eq!((&v[0].name[..],&v[1].name[..]),("a.Ball","b.Ball"));
 }

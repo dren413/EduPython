@@ -2,8 +2,7 @@
 //! Nuitka, e.g. so a teacher can put a playable version of the exam game in
 //! the pupils' exam folder.
 //!
-//! Nuitka compiles the code to C, so the pupils cannot read the solution
-//! back out of the `.exe` (unlike PyInstaller, which ships `.pyc` files).
+//! Compiling is for distribution. Keep confidential solutions out of demos.
 //! It only builds for the system it runs on: an `.exe` needs Windows.
 
 use std::path::{Path, PathBuf};
@@ -141,9 +140,13 @@ pub fn finish(work: &Path, name: &str, dest: &Path) -> Result<(), String> {
     if !built.is_file() {
         return Err(format!("Nuitka finished, but {name} was not created."));
     }
-    let _ = std::fs::remove_file(dest);
     // A rename fails across drives (temp folder on C:, exam folder on a share).
-    let moved = std::fs::rename(&built, dest).or_else(|_| std::fs::copy(&built, dest).map(|_| ()));
+    let moved = std::fs::rename(&built, dest).or_else(|_| {
+        let temp = tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(Path::new(".")))?;
+        std::fs::copy(&built, temp.path())?;
+        temp.as_file().sync_all()?;
+        temp.persist(dest).map(|_| ()).map_err(|e| e.error)
+    });
     let _ = std::fs::remove_dir_all(work);
     moved.map_err(|e| format!("Could not save {}: {e} (is it still running?)", dest.display()))
 }

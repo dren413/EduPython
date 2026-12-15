@@ -276,7 +276,7 @@ pub fn add_attribute(
 
     let pass = lone_pass(&borrowed, init);
     let insert_at = block_end(&borrowed, init);
-    let mut target_line;
+    let target_line;
     if let Some(p) = pass {
         lines[p] = stmt;
         target_line = p + 1;
@@ -289,16 +289,22 @@ pub fn add_attribute(
         let hdr_end = header_end(&borrowed, init);
         // Insert the parameter just before the closing `)` of the header.
         let line = &lines[hdr_end];
-        if let Some(close) = line.rfind(')') {
-            let before = line[..close].trim_end();
-            let sep = if before.ends_with('(') { "" } else { ", " };
-            let param = match uml_type {
-                Some(t) => format!("{name}: {}", to_python_type(t)),
-                None => name.to_string(),
-            };
-            lines[hdr_end] = format!("{before}{sep}{param}{}", &line[close..]);
+        let close = line.rfind(')')?;
+        let before = line[..close].trim_end();
+        let header = borrowed[init..=hdr_end].join("\n");
+        let args = split_commas(header.split_once('(')?.1.rsplit_once(')')?.0);
+        if args.iter().any(|a| a.trim_start_matches('*').split([':', '=']).next().unwrap_or("").trim() == name
+            || a.starts_with("**")) {
+            return None;
         }
-        let _ = &mut target_line;
+        let separator = if before.is_empty() || before.ends_with(['(', ',']) { "" } else { ", " };
+        // Preserve existing positional calls when optional parameters precede a required one.
+        let star = if args.iter().any(|a| a.contains('=')) && !args.iter().any(|a| a.starts_with('*')) { "*, " } else { "" };
+        let param = match uml_type {
+            Some(t) => format!("{name}: {}", to_python_type(t)),
+            None => name.to_string(),
+        };
+        lines[hdr_end] = format!("{before}{separator}{star}{param}{}", &line[close..]);
     }
     Some((join(lines, trailing), target_line))
 }
@@ -321,6 +327,8 @@ pub fn add_method(
     let ind = " ".repeat(body_indent(&borrowed, class_idx));
     let ind2 = format!("{ind}    ");
 
+    let mut names = std::collections::HashSet::new();
+    if params.iter().any(|p| p.name == "self" || !names.insert(&p.name)) { return None; }
     let ps = python_params(params);
     let sig_params = if ps.is_empty() { "self".to_string() } else { format!("self, {ps}") };
     let ret = uml_ret
@@ -484,5 +492,16 @@ mod tests {
         assert_eq!(parse_project([("t.py", s.as_str())]).len(), 2);
         let (s, _) = delete_method(&s, 2).unwrap();
         assert!(s.starts_with("class Game:\n    pass\n"));
+    }
+}
+
+#[test]
+fn constructor_defaults_and_repeated_parameters() {
+    for header in ["self, x=0", "self, x=0,", "self,\n        x=0,\n    "] {
+        let source=format!("class Ball:\n    def __init__({header}):\n        pass\n");
+        let (after,_) = add_attribute(&source,1,"speed",Some("int"),true).unwrap();
+        assert!(after.contains("*, speed: int)") && !after.contains(",,"));
+        assert!(add_attribute(&source,1,"x",None,true).is_none());
+        assert!(add_method(&source,1,"go",&parse_param_list("x,x"),None,false).is_none());
     }
 }

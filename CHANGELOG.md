@@ -2,6 +2,15 @@
 
 Each section is the text of that GitHub release. Add the new section before tagging.
 
+## v2.0.12
+
+- Project exports and UML keep closed files and exclude unrelated tabs by default. Review the file list and choose anonymous or identified printing.
+- Safer saves, external change detection, conflict comparison and Save a copy.
+- Creating a standalone class uses the active exercise folder. Validate UML edits with Python and handle optional parameters and duplicate class names.
+- Missing managed settings and requested booklets show a warning with Retry. Added school switches for downloads, builds, history and exam use.
+- Bounded console output and input, process group cancellation, private input clearing and a fix for toggling several comments.
+- Explicit Python choices take priority over automatic detection when the school allows them. Trying a new release preserves older runtimes.
+
 ## v2.0.11
 
 - Build .exe: next to the spinner, a clock shows how long the build has been running, so it is clear that it has not hung.

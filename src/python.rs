@@ -3,7 +3,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -241,7 +241,7 @@ fn system_candidates() -> Vec<PythonExec> {
 
 /// Find an interpreter. Order:
 /// 1. the school's edupython.ini paths (always first)
-/// 2. if the ini allows it (or there is none): bundled → user choice → automatic search
+/// 2. if the ini allows it (or there is none): user choice → bundled → automatic search
 pub fn detect(cfg: &SchoolConfig, custom: Option<&str>) -> PythonInfo {
     let extra = &cfg.packages_path;
     let mut found: Option<(PythonExec, Source, String)> = None;
@@ -253,6 +253,14 @@ pub fn detect(cfg: &SchoolConfig, custom: Option<&str>) -> PythonInfo {
         }
     }
     let search = cfg.python_paths.is_empty() || cfg.fallback_search;
+    if found.is_none() && search && cfg.allow_change {
+        if let Some(cmd) = custom.filter(|c| !c.trim().is_empty()) {
+            let c = PythonExec::new(cmd.trim()).with_extra_path(extra);
+            if let Some(v) = probe(&c) {
+                found = Some((c, Source::Custom, v));
+            }
+        }
+    }
     let mut bundled_error = None;
     if found.is_none() && search {
         match bundled_candidates() {
@@ -267,14 +275,6 @@ pub fn detect(cfg: &SchoolConfig, custom: Option<&str>) -> PythonInfo {
                 }
             }
             Err(e) => bundled_error = Some(e),
-        }
-    }
-    if found.is_none() && search && cfg.allow_change {
-        if let Some(cmd) = custom.filter(|c| !c.trim().is_empty()) {
-            let c = PythonExec::new(cmd.trim()).with_extra_path(extra);
-            if let Some(v) = probe(&c) {
-                found = Some((c, Source::Custom, v));
-            }
         }
     }
     if found.is_none() && search {
@@ -301,6 +301,21 @@ pub fn detect(cfg: &SchoolConfig, custom: Option<&str>) -> PythonInfo {
             bundled_error,
         },
     }
+}
+
+/// Compile the proposed source in isolated mode. This never runs the pupil's code.
+pub fn syntax_check(exec: &PythonExec, text: &str) -> Result<(), String> {
+    let mut child = exec.command()
+        .args(["-I", "-S", "-c", "import sys; compile(sys.stdin.buffer.read().decode('utf-8'), '<UML>', 'exec')"])
+        .stdin(Stdio::piped()).stderr(Stdio::piped()).stdout(Stdio::null())
+        .spawn().map_err(|e| e.to_string())?;
+    let result = child.stdin.take().unwrap().write_all(text.as_bytes());
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let reason = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("No code changed. Check the Python syntax. {}", reason.lines().last().unwrap_or("")));
+    }
+    result.map_err(|e| e.to_string())
 }
 
 /// Check a user-entered interpreter path.
@@ -332,12 +347,14 @@ pub enum RunEvent {
 
 pub struct Runner {
     child: Arc<Mutex<Option<Child>>>,
-    stdin: Option<ChildStdin>,
+    stdin: Option<SyncSender<String>>,
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
     rx: Receiver<RunEvent>,
     finished: bool,
 }
 
-fn spawn_reader(mut src: impl Read + Send + 'static, tx: Sender<RunEvent>, ctx: eframe::egui::Context, err: bool) -> thread::JoinHandle<()> {
+fn spawn_reader(mut src: impl Read + Send + 'static, tx: SyncSender<RunEvent>, ctx: eframe::egui::Context, err: bool) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut buf = [0u8; 4096];
         let mut pending: Vec<u8> = Vec::new();
@@ -369,6 +386,35 @@ fn spawn_reader(mut src: impl Read + Send + 'static, tx: Sender<RunEvent>, ctx: 
     })
 }
 
+fn input_writer(mut pipe: ChildStdin) -> SyncSender<String> {
+    let (tx, rx) = sync_channel::<String>(8);
+    thread::spawn(move || {
+        for line in rx {
+            if writeln!(pipe, "{line}").and_then(|_| pipe.flush()).is_err() { break; }
+        }
+    });
+    tx
+}
+
+#[cfg(windows)]
+fn windows_job(child: &Child) -> Option<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::*;
+    // SAFETY: the new handle has exactly one owner. The information struct
+    // stays alive during the synchronous call. The process handle is borrowed.
+    unsafe {
+        let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if raw.is_null() { return None; }
+        let job = OwnedHandle::from_raw_handle(raw);
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(raw, JobObjectExtendedLimitInformation, &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of_val(&info) as u32) != 0 && AssignProcessToJobObject(raw, child.as_raw_handle()) != 0 {
+            Some(job)
+        } else { None }
+    }
+}
+
 impl Runner {
     /// Run `python -u <args>` in `dir`.
     pub fn start(exec: &PythonExec, dir: &Path, args: &[&str], ctx: &eframe::egui::Context) -> Result<Runner, String> {
@@ -382,10 +428,19 @@ impl Runner {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
         let mut child = cmd.spawn().map_err(|e| format!("Could not start Python ({}): {e}", exec.display()))?;
 
-        let (tx, rx) = channel();
-        let stdin = child.stdin.take();
+        #[cfg(windows)]
+        let job = windows_job(&child);
+        // Backpressure in both directions. Neither a fast print loop nor
+        // a program ignoring stdin should exhaust memory or block the UI.
+        let (tx, rx) = sync_channel(64);
+        let stdin = child.stdin.take().map(input_writer);
         let out = spawn_reader(child.stdout.take().unwrap(), tx.clone(), ctx.clone(), false);
         let err = spawn_reader(child.stderr.take().unwrap(), tx.clone(), ctx.clone(), true);
 
@@ -409,11 +464,11 @@ impl Runner {
             ctx.request_repaint();
         });
 
-        Ok(Runner { child, stdin, rx, finished: false })
+        Ok(Runner { child, stdin, rx, finished: false, #[cfg(windows)] job })
     }
 
     pub fn poll(&mut self) -> Vec<RunEvent> {
-        let events: Vec<RunEvent> = self.rx.try_iter().collect();
+        let events: Vec<RunEvent> = self.rx.try_iter().take(16).collect();
         if events.iter().any(|e| matches!(e, RunEvent::Exit(_))) {
             self.finished = true;
         }
@@ -424,17 +479,19 @@ impl Runner {
         !self.finished
     }
 
-    pub fn send_line(&mut self, line: &str) {
-        if let Some(stdin) = self.stdin.as_mut() {
-            let _ = stdin.write_all(line.as_bytes());
-            let _ = stdin.write_all(b"\n");
-            let _ = stdin.flush();
-        }
+    pub fn send_line(&mut self, line: &str) -> bool {
+        self.stdin.as_ref().is_some_and(|s| s.try_send(line.to_string()).is_ok())
     }
 
     pub fn kill(&mut self) {
+        if self.finished { return; }
         self.stdin = None;
+        #[cfg(windows)]
+        { self.job.take(); }
         if let Some(child) = self.child.lock().unwrap().as_mut() {
+            #[cfg(unix)]
+            // SAFETY: the child was started in its own new process group.
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
             let _ = child.kill();
         }
     }

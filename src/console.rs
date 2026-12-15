@@ -4,6 +4,16 @@
 use eframe::egui::{self, Color32, FontId, RichText, ScrollArea, Sense, TextWrapMode, Ui};
 
 const MAX_LINES: usize = 5000;
+const MAX_LINE_BYTES: usize = 8192;
+const MAX_BYTES: usize = 512 * 1024;
+
+/// Keep the end of a diagnostic stream, including its final traceback.
+pub fn append_tail(s: &mut String, chunk: &str) {
+    s.push_str(chunk);
+    if s.len() > MAX_BYTES {
+        s.drain(..s.ceil_char_boundary(s.len() - MAX_BYTES));
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -24,7 +34,9 @@ pub struct Line {
 
 #[derive(Default)]
 pub struct Console {
-    pub lines: Vec<Line>,
+    pub lines: std::collections::VecDeque<Line>,
+    bytes: usize,
+    pub truncated: bool,
     /// The last line has no newline yet (e.g. an `input()` prompt).
     open: bool,
     pub input: String,
@@ -51,8 +63,7 @@ pub enum ConsoleAction {
 
 impl Console {
     pub fn clear(&mut self) {
-        self.lines.clear();
-        self.open = false;
+        *self = Self::default();
     }
 
     pub fn push(&mut self, kind: Kind, text: &str) {
@@ -60,24 +71,22 @@ impl Console {
         if text.is_empty() {
             return;
         }
-        let segments: Vec<&str> = text.split('\n').collect();
-        for (i, seg) in segments.iter().enumerate() {
-            if i == segments.len() - 1 && seg.is_empty() {
-                break; // text ended with '\n'
+        for part in text.split_inclusive('\n') {
+            let seg = part.strip_suffix('\n').unwrap_or(part);
+            if !(self.open && self.lines.back().is_some_and(|l| l.kind == kind)) {
+                self.lines.push_back(Line { kind, text: String::new(), link: None });
             }
-            let continue_open = i == 0 && self.open && self.lines.last().is_some_and(|l| l.kind == kind);
-            if continue_open {
-                let last = self.lines.last_mut().unwrap();
-                last.text.push_str(seg);
-                last.link = parse_traceback_location(&last.text);
-            } else {
-                self.lines.push(Line { kind, text: seg.to_string(), link: parse_traceback_location(seg) });
+            let last = self.lines.back_mut().unwrap();
+            let n = seg.floor_char_boundary((MAX_LINE_BYTES - last.text.len()).min(seg.len()));
+            last.text.push_str(&seg[..n]);
+            self.truncated |= n < seg.len();
+            self.bytes += n;
+            last.link = parse_traceback_location(&last.text);
+            self.open = !part.ends_with('\n');
+            while self.bytes > MAX_BYTES || self.lines.len() > MAX_LINES {
+                self.bytes -= self.lines.pop_front().unwrap().text.len();
+                self.truncated = true;
             }
-        }
-        self.open = !text.ends_with('\n');
-        if self.lines.len() > MAX_LINES {
-            let excess = self.lines.len() - MAX_LINES;
-            self.lines.drain(..excess);
         }
     }
 
@@ -133,6 +142,7 @@ impl Console {
                 }
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && running {
                     let line = std::mem::take(&mut self.input);
+                    if self.history.len() >= 50 { self.history.remove(0); }
                     self.history.push(line.clone());
                     self.history_pos = None;
                     action = ConsoleAction::SendInput(line);
@@ -163,7 +173,7 @@ impl Console {
             .stick_to_bottom(true)
             .show_rows(ui, row_h, self.lines.len(), |ui, range| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                for line in &self.lines[range] {
+                for line in self.lines.range(range) {
                     let mut rt = RichText::new(if line.text.is_empty() { " " } else { &line.text })
                         .font(font.clone())
                         .color(colors(line.kind));
@@ -204,6 +214,21 @@ mod tests {
         let texts: Vec<&str> = c.lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts, ["Name? ", "Bob", "Hello", "World"]);
         c.push(Kind::Err, "  File \"/a/main.py\", line 3, in <module>\n");
-        assert_eq!(c.lines.last().unwrap().link, Some(("/a/main.py".into(), 3)));
+        assert_eq!(c.lines.back().unwrap().link, Some(("/a/main.py".into(), 3)));
     }
+}
+
+#[test]
+fn bounded_utf8_and_private_input() {
+    let mut c = Console::default();
+    c.history.push("prior".into());
+    c.input = "secret".into();
+    for _ in 0..200 { c.push(Kind::Out,&"é".repeat(9000)); c.end_line(); }
+    assert!(c.truncated && c.bytes <= MAX_BYTES);
+    assert!(c.lines.iter().all(|l| l.text.len() <= MAX_LINE_BYTES));
+    c.clear();
+    assert!(c.history.is_empty() && c.input.is_empty() && !c.truncated);
+    let mut buf = "€".repeat(MAX_BYTES);
+    append_tail(&mut buf,"last error");
+    assert!(buf.len() <= MAX_BYTES && buf.ends_with("last error"));
 }

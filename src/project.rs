@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -104,6 +105,7 @@ pub struct SourceFile {
     pub name: String,
     pub text: String,
     saved_text: String,
+    new_file: bool,
     /// Full path of a file opened by drag & drop: it stays where it is, and
     /// `name` is then only the (unique) tab name. `None`: in the project folder.
     pub external: Option<PathBuf>,
@@ -111,17 +113,19 @@ pub struct SourceFile {
 
 impl SourceFile {
     fn new(name: &str, text: String) -> Self {
-        Self { name: name.to_string(), saved_text: text.clone(), text, external: None }
+        Self { name: name.to_string(), saved_text: text.clone(), new_file: false, text, external: None }
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.text != self.saved_text
+        self.new_file || self.text != self.saved_text
     }
 }
 
 pub struct Project {
     pub dir: PathBuf,
     pub files: Vec<SourceFile>,
+    // A project outlives its tabs. Closed members keep only the last saved version.
+    closed: Vec<SourceFile>,
     pub main_file: String,
     pub uml_positions: BTreeMap<String, [f32; 2]>,
     meta_dirty: bool,
@@ -140,9 +144,47 @@ pub fn is_python_file(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("py")) && path.is_file()
 }
 
-fn read_source(path: &Path) -> Result<String, String> {
+pub fn read_source(path: &Path) -> Result<String, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     Ok(text.trim_start_matches('\u{feff}').replace("\r\n", "\n"))
+}
+
+/// Write and flush a sibling before replacing the original. Preserve symlinks
+/// and permissions, and never convert an inaccessible file into an empty one.
+pub fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
+    replace_checked(path, data, None)
+}
+
+fn replace_checked(path: &Path, data: &[u8], expected: Option<&str>) -> io::Result<()> {
+    let path = match fs::canonicalize(path) {
+        Ok(p) => p,
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !path.is_symlink() => std::path::absolute(path)?,
+        Err(e) => return Err(e),
+    };
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    tmp.write_all(data)?;
+    if let Ok(meta) = path.metadata() {
+        if meta.permissions().readonly() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        tmp.as_file().set_permissions(meta.permissions())?;
+    }
+    tmp.as_file().sync_all()?;
+    if let Some(old) = expected {
+        if read_source(&path).as_deref() != Ok(old) {
+            return Err(io::Error::other("File changed on disk. Save a copy or reload."));
+        }
+    }
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+pub fn create_new(path: &Path, data: &[u8]) -> io::Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    tmp.write_all(data)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(path).map_err(|e| e.error)?;
+    Ok(())
 }
 
 pub fn sanitize_name(name: &str) -> String {
@@ -194,7 +236,7 @@ pub fn create_python_file(folder: &Path, name: &str, template: Template) -> Resu
         return Err(format!("'{name}' already exists there. Choose another name, or open it with Open Python File."));
     }
     fs::create_dir_all(folder).map_err(|e| format!("Could not create the folder: {e}"))?;
-    fs::write(&path, template.code()).map_err(|e| format!("Could not create {name}: {e}"))?;
+    create_new(&path, template.code().as_bytes()).map_err(|e| format!("Could not create {name}: {e}"))?;
     Ok(path)
 }
 
@@ -215,9 +257,9 @@ impl Project {
         if dir.exists() {
             return Err(format!("A folder named '{name}' already exists there."));
         }
-        fs::create_dir_all(&dir).map_err(|e| format!("Could not create the folder: {e}"))?;
+        fs::create_dir_all(parent).and_then(|_| fs::create_dir(&dir)).map_err(|e| format!("Could not create the folder: {e}"))?;
         for (file, content) in template.files(&file_name) {
-            fs::write(dir.join(&file), content).map_err(|e| format!("Could not write {file}: {e}"))?;
+            create_new(&dir.join(&file), content.as_bytes()).map_err(|e| format!("Could not write {file}: {e}"))?;
         }
         let mut p = Project::open(&dir)?;
         p.meta_dirty = true;
@@ -239,20 +281,18 @@ impl Project {
             .filter_map(|e| e.ok())
             .filter(|e| e.path().is_file())
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".py"))
+            .filter(|n| n.to_ascii_lowercase().ends_with(".py"))
             .collect();
         names.sort_by_key(|n| n.to_lowercase());
 
         let mut files = Vec::new();
         for n in &names {
-            let text = fs::read_to_string(dir.join(n)).map_err(|e| format!("Could not read {n}: {e}"))?;
-            // Editor works with \n only; we keep it that way on save too.
-            files.push(SourceFile::new(n, text.replace("\r\n", "\n")));
+            files.push(SourceFile::new(n, read_source(&dir.join(n))?));
         }
         let legacy = dir.join("project.json").exists() && dir.join("gui.py").exists();
         if files.is_empty() {
             files.push(SourceFile::new("main.py", String::new()));
-            files[0].saved_text = "\u{0}".into(); // mark as unsaved so it gets written
+            files[0].new_file = true; // mark as unsaved so it gets written
         }
         let main_file = if files.iter().any(|f| f.name == meta.main_file) {
             meta.main_file.clone()
@@ -263,7 +303,7 @@ impl Project {
         };
         // main file first, then alphabetical
         files.sort_by_key(|f| (f.name != main_file, f.name.to_lowercase()));
-        Ok(Project { dir: dir.to_path_buf(), files, main_file, uml_positions: meta.uml_positions, meta_dirty: false, legacy, loose: false })
+        Ok(Project { dir: dir.to_path_buf(), files, closed: Vec::new(), main_file, uml_positions: meta.uml_positions, meta_dirty: false, legacy, loose: false })
     }
 
     /// A single file without a project (dropped on the welcome screen).
@@ -272,6 +312,7 @@ impl Project {
         let mut p = Project {
             dir,
             files: Vec::new(),
+            closed: Vec::new(),
             main_file: String::new(),
             uml_positions: BTreeMap::new(),
             meta_dirty: false,
@@ -302,9 +343,12 @@ impl Project {
         let text = read_source(path)?;
         let file_name = path.file_name().ok_or("Not a file.")?.to_string_lossy().into_owned();
         let in_project = !self.loose && path.parent().is_some_and(|d| same_path(d, &self.dir));
+        if in_project {
+            self.closed.retain(|f| f.name != file_name);
+        }
         let mut name = file_name.clone();
         let mut n = 2;
-        while self.index_of(&name).is_some() {
+        while self.index_of(&name).is_some() || self.closed.iter().any(|f| f.name == name) {
             name = format!("{file_name} ({n})");
             n += 1;
         }
@@ -320,12 +364,74 @@ impl Project {
     /// The last tab cannot be closed here: the app closes the project then.
     pub fn close_file(&mut self, idx: usize) {
         if self.files.len() > 1 {
-            self.files.remove(idx);
+            let mut f = self.files.remove(idx);
+            if f.external.is_none() && !f.new_file {
+                f.text.clone_from(&f.saved_text);
+                self.closed.push(f);
+            }
         }
     }
 
     pub fn is_dirty(&self) -> bool {
         self.files.iter().any(SourceFile::is_dirty)
+    }
+
+    pub fn members(&self) -> impl Iterator<Item = &SourceFile> {
+        self.files.iter().chain(&self.closed).filter(|f| f.external.is_none())
+    }
+
+    pub fn member_index(&mut self, name: &str) -> Result<usize, String> {
+        if let Some(i) = self.index_of(name).filter(|&i| self.files[i].external.is_none()) {
+            return Ok(i);
+        }
+        if !self.closed.iter().any(|f| f.name == name) {
+            return Err(format!("Project file {name} is unavailable."));
+        }
+        self.open_file(&self.dir.join(name))
+    }
+
+    /// Check only the relevant tabs. Never run a disk version different from
+    /// what the pupil saw without first showing the change.
+    pub fn check_disk(&mut self, indices: &[usize], members: bool) -> Result<Vec<String>, (usize, String)> {
+        let mut updated = Vec::new();
+        for &i in indices {
+            let path = self.path_of(i);
+            let f = &mut self.files[i];
+            if f.new_file && !path.exists() {
+                continue;
+            }
+            let disk = read_source(&path).map_err(|e| (i, e))?;
+            if !f.new_file && disk == f.saved_text {
+                continue;
+            }
+            if f.is_dirty() && f.text != disk {
+                return Err((i, format!("{} changed outside EduPython.", f.name)));
+            }
+            f.new_file = false;
+            f.text.clone_from(&disk);
+            f.saved_text = disk;
+            updated.push(f.name.clone());
+        }
+        if members {
+            for f in &mut self.closed {
+                let disk = read_source(&self.dir.join(&f.name)).map_err(|e| (usize::MAX, e))?;
+                if disk != f.saved_text {
+                    f.text.clone_from(&disk);
+                    f.saved_text = disk;
+                    updated.push(f.name.clone());
+                }
+            }
+        }
+        Ok(updated)
+    }
+
+    pub fn reload(&mut self, i: usize) -> Result<(), String> {
+        let text = read_source(&self.path_of(i))?;
+        let f = &mut self.files[i];
+        f.text.clone_from(&text);
+        f.saved_text = text;
+        f.new_file = false;
+        Ok(())
     }
 
     pub fn mark_meta_dirty(&mut self) {
@@ -343,7 +449,12 @@ impl Project {
         let path = self.path_of(idx);
         let f = &mut self.files[idx];
         if f.is_dirty() {
-            fs::write(path, &f.text).map_err(|e| format!("Could not save {}: {e}", f.name))?;
+            if f.new_file {
+                create_new(&path, f.text.as_bytes())
+            } else {
+                replace_checked(&path, f.text.as_bytes(), Some(&f.saved_text))
+            }.map_err(|e| format!("Could not save {}: {e}", f.name))?;
+            f.new_file = false;
             f.saved_text = f.text.clone();
         }
         Ok(())
@@ -356,7 +467,7 @@ impl Project {
         }
         let meta = Meta { version: 2, main_file: self.main_file.clone(), uml_positions: self.uml_positions.clone() };
         let json = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
-        fs::write(self.dir.join(META_FILE), json).map_err(|e| format!("Could not save {META_FILE}: {e}"))?;
+        atomic_write(&self.dir.join(META_FILE), json.as_bytes()).map_err(|e| format!("Could not save {META_FILE}: {e}"))?;
         self.meta_dirty = false;
         Ok(())
     }
@@ -367,10 +478,10 @@ impl Project {
 
     pub fn add_file(&mut self, name: &str) -> Result<usize, String> {
         let name = python_file_name(name)?;
-        if self.index_of(&name).is_some() || self.dir.join(&name).exists() {
+        if self.index_of(&name).is_some() || self.closed.iter().any(|f| f.name == name) || self.dir.join(&name).exists() {
             return Err(format!("'{name}' already exists."));
         }
-        fs::write(self.dir.join(&name), "").map_err(|e| format!("Could not create {name}: {e}"))?;
+        create_new(&self.dir.join(&name), b"").map_err(|e| format!("Could not create {name}: {e}"))?;
         self.files.push(SourceFile::new(&name, String::new()));
         Ok(self.files.len() - 1)
     }
@@ -383,7 +494,7 @@ impl Project {
         }
         let old_path = self.path_of(idx);
         let new_path = old_path.with_file_name(&new_name);
-        if self.index_of(&new_name).is_some() || new_path.exists() {
+        if self.index_of(&new_name).is_some() || self.closed.iter().any(|f| f.name == new_name) || new_path.exists() {
             return Err(format!("'{new_name}' already exists."));
         }
         if old_path.exists() {
@@ -409,10 +520,11 @@ impl Project {
         self.files.remove(idx);
         if self.files.is_empty() {
             self.files.push(SourceFile::new("main.py", String::new()));
-            self.files[0].saved_text = "\u{0}".into();
+            self.files[0].new_file = true;
         }
         if self.main_file == name {
-            self.main_file = self.files[0].name.clone();
+            let next = self.members().next().map(|f| f.name.clone()).unwrap_or_default();
+            self.main_file = next;
             self.meta_dirty = true;
         }
         Ok(())

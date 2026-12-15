@@ -303,7 +303,11 @@ pub fn make_pdf(files: &[PrintFile], info: &PrintInfo, title: &str) -> Vec<u8> {
     for (id, base) in fonts.iter().zip([&b"Courier"[..], b"Courier-Oblique", b"Helvetica-Bold", b"Helvetica"]) {
         pdf.type1_font(*id).base_font(Name(base)).encoding_predefined(Name(b"WinAnsiEncoding"));
     }
-    pdf.document_info(info_id).title(TextStr(title)).author(TextStr(&info.user)).creator(TextStr("EduPython"));
+    {
+        let mut doc = pdf.document_info(info_id);
+        doc.title(TextStr(title)).creator(TextStr("EduPython"));
+        if !info.user.is_empty() { doc.author(TextStr(&info.user)); }
+    }
 
     let total = pages.len();
     for (pi, page) in pages.iter().enumerate() {
@@ -440,4 +444,11 @@ mod tests {
         assert!(s.contains("Page 4 / 4"));
         assert!(s.contains("iam123"));
     }
+}
+
+#[test]
+fn anonymous_pdf_omits_author_metadata() {
+    let pdf=make_pdf(&[PrintFile{path:"hello.py".into(), text:"print(1)".into()}],
+        &PrintInfo{user:String::new(), date:String::new()},"hello");
+    assert!(!String::from_utf8_lossy(&pdf).contains("/Author"));
 }
